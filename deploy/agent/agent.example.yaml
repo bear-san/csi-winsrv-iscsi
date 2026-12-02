@@ -1,0 +1,40 @@
+# csi-winsrv-iscsi agent configuration.
+# Place it at C:\ProgramData\csi-winsrv-iscsi\agent.yaml, then run:
+#   csi-winsrv-iscsi-agent.exe install --config C:\ProgramData\csi-winsrv-iscsi\agent.yaml
+#   Start-Service csi-winsrv-iscsi-agent
+
+# Address the gRPC API listens on. Allow only the Kubernetes controller through the firewall.
+listen: "0.0.0.0:9443"
+
+# powershell manages the local iSCSI Target Server. fake keeps everything in memory, for development only.
+backend: powershell
+
+# Mutual TLS is mandatory.
+tls:
+  certFile: 'C:\ProgramData\csi-winsrv-iscsi\tls\server.crt'
+  keyFile: 'C:\ProgramData\csi-winsrv-iscsi\tls\server.key'
+  clientCAFile: 'C:\ProgramData\csi-winsrv-iscsi\tls\ca.crt'
+  # DNS or URI SANs of client certificates that may call the agent.
+  allowedClientNames:
+    - csi-winsrv-iscsi-controller
+
+iscsi:
+  # Portals that Kubernetes nodes can reach. When omitted, the enabled portals of the
+  # iSCSI Target Server are used, excluding loopback and link-local addresses.
+  portals:
+    - "192.0.2.10:3260"
+
+# Directories dedicated to VHDX files created by the agent. The first one is the default.
+pools:
+  - name: default
+    path: 'D:\iSCSIVirtualDisks\csi'
+
+limits:
+  maxVolumeSizeBytes: 1099511627776 # 1 TiB
+  maxConcurrentOperations: 4
+  operationTimeout: 30m
+
+log:
+  # Required when running as a service, where stderr is discarded.
+  file: 'C:\ProgramData\csi-winsrv-iscsi\agent.log'
+  level: info

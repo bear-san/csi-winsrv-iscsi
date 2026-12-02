@@ -1,0 +1,123 @@
+syntax = "proto3";
+
+package csiwinsrviscsi.agent.v1;
+
+option go_package = "github.com/bear-san/csi-winsrv-iscsi/api/agent/v1;agentv1";
+
+// AgentService provisions iSCSI targets on a Windows Server iSCSI Target Server.
+//
+// Mutating RPCs are idempotent. While an operation on a volume is in progress,
+// any other operation on the same volume returns ABORTED.
+service AgentService {
+  // GetInfo returns the agent version, the configured pools, and the iSCSI portals.
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);
+  // CreateVolume creates a virtual disk and a target and maps the disk as LUN 0.
+  rpc CreateVolume(CreateVolumeRequest) returns (CreateVolumeResponse);
+  // GetVolume returns a fully provisioned volume, or NOT_FOUND.
+  rpc GetVolume(GetVolumeRequest) returns (GetVolumeResponse);
+  // DeleteVolume removes the target, the virtual disk, and its VHDX file. Succeeds if absent.
+  rpc DeleteVolume(DeleteVolumeRequest) returns (DeleteVolumeResponse);
+  // AllowInitiator adds an initiator IQN to the target's access list.
+  rpc AllowInitiator(AllowInitiatorRequest) returns (AllowInitiatorResponse);
+  // DenyInitiator removes an initiator IQN from the target's access list. Succeeds if absent.
+  rpc DenyInitiator(DenyInitiatorRequest) returns (DenyInitiatorResponse);
+}
+
+// VhdType is the allocation type of a VHDX file.
+enum VhdType {
+  VHD_TYPE_UNSPECIFIED = 0;
+  VHD_TYPE_DYNAMIC = 1;
+  VHD_TYPE_FIXED = 2;
+}
+
+// Volume is a virtual disk exposed as LUN 0 of a dedicated iSCSI target.
+message Volume {
+  string pool = 1;
+  string name = 2;
+  // csi_name is the CSI CreateVolumeRequest.name recorded when the volume was created.
+  string csi_name = 3;
+  int64 capacity_bytes = 4;
+  VhdType vhd_type = 5;
+  string target_iqn = 6;
+  // portals are "host:port" addresses the initiator should log in through.
+  repeated string portals = 7;
+  uint32 lun = 8;
+  repeated string initiator_iqns = 9;
+  // connected reports whether any initiator currently has a session to the target.
+  bool connected = 10;
+}
+
+// Pool is a directory on the Windows Server that holds VHDX files.
+message Pool {
+  string name = 1;
+}
+
+// GetInfoRequest is the request of GetInfo.
+message GetInfoRequest {}
+
+// GetInfoResponse is the response of GetInfo.
+message GetInfoResponse {
+  string version = 1;
+  repeated Pool pools = 2;
+  repeated string portals = 3;
+}
+
+// CreateVolumeRequest is the request of CreateVolume.
+message CreateVolumeRequest {
+  // pool defaults to the first pool configured on the agent when empty.
+  string pool = 1;
+  string name = 2;
+  string csi_name = 3;
+  int64 capacity_bytes = 4;
+  // vhd_type defaults to VHD_TYPE_DYNAMIC when unspecified.
+  VhdType vhd_type = 5;
+}
+
+// CreateVolumeResponse is the response of CreateVolume.
+message CreateVolumeResponse {
+  Volume volume = 1;
+}
+
+// GetVolumeRequest is the request of GetVolume.
+message GetVolumeRequest {
+  string pool = 1;
+  string name = 2;
+}
+
+// GetVolumeResponse is the response of GetVolume.
+message GetVolumeResponse {
+  Volume volume = 1;
+}
+
+// DeleteVolumeRequest is the request of DeleteVolume.
+message DeleteVolumeRequest {
+  string pool = 1;
+  string name = 2;
+}
+
+// DeleteVolumeResponse is the response of DeleteVolume.
+message DeleteVolumeResponse {}
+
+// AllowInitiatorRequest is the request of AllowInitiator.
+message AllowInitiatorRequest {
+  string pool = 1;
+  string name = 2;
+  string initiator_iqn = 3;
+  // exclusive makes the call fail with FAILED_PRECONDITION if another initiator is already allowed.
+  bool exclusive = 4;
+}
+
+// AllowInitiatorResponse is the response of AllowInitiator.
+message AllowInitiatorResponse {
+  Volume volume = 1;
+}
+
+// DenyInitiatorRequest is the request of DenyInitiator.
+message DenyInitiatorRequest {
+  string pool = 1;
+  string name = 2;
+  string initiator_iqn = 3;
+}
+
+// DenyInitiatorResponse is the response of DenyInitiator.
+message DenyInitiatorResponse {}
