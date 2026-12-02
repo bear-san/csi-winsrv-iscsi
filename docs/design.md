@@ -1,0 +1,584 @@
+# csi-winsrv-iscsi Design Doc
+
+| | |
+|---|---|
+| ステータス | Draft（レビュー待ち） |
+| 作成日 | 2026-12-02 |
+| 対象 | v1（初期リリース）までの設計 |
+
+## 1. 概要
+
+`csi-winsrv-iscsi` は、Windows Server の **iSCSI Target Server** をバックエンドストレージとして利用する CSI (Container Storage Interface) ドライバである。PV が作成されると Windows Server 上に iSCSI ターゲットと仮想ディスク (VHDX) をプロビジョニングし、Pod がスケジュールされたノードから iSCSI でアタッチしてマウントする。
+
+コンポーネントは次の 3 つで、すべて Go で実装する。
+
+| コンポーネント | 稼働場所 | 役割 |
+|---|---|---|
+| **Controller** | Kubernetes クラスタ内 (Deployment) | CSI Controller Service。Agent を呼び出してボリュームの作成・削除・アクセス許可を行う |
+| **Node Plugin** | Kubernetes の各ノード (DaemonSet) | CSI Node Service。iSCSI ログイン、フォーマット、マウントを行う |
+| **Agent** | Windows Server (Windows サービス) | Controller からの要求を受け、iSCSI Target Server を操作する gRPC サーバー |
+
+## 2. 目標と非目標
+
+### 2.1 目標 (v1)
+
+- 動的プロビジョニング: PVC 作成 → VHDX + iSCSI ターゲット作成、PVC 削除 → それらの削除
+- ノードへのアタッチ／デタッチ（iSCSI ログイン／ログアウト）と、ノード単位のアクセス制御
+- ファイルシステムボリューム (ext4 / xfs) と raw ブロックボリューム
+- アクセスモード: `ReadWriteOnce` / `ReadOnlyOnce` 相当（単一ノード）
+- オンラインでのボリューム拡張
+- すべての操作が冪等で、途中失敗からリトライで収束すること
+- Controller ⇔ Agent 間通信の相互認証と暗号化 (mTLS)
+
+### 2.2 非目標 (v1 では扱わない)
+
+- スナップショット、クローン（[§14](#14-マイルストーン) の M4 で検討）
+- CHAP 認証（M4 で検討。v1 は IQN ベースの ACL とネットワーク分離に依存）
+- マルチパス (MPIO / dm-multipath)
+- 複数ノードからの同時アタッチ (`ReadWriteMany` / `ReadOnlyMany`)
+- Windows ノード上の Pod からの利用（Node Plugin は Linux のみ）
+- フェールオーバークラスター構成の iSCSI Target Server（スタンドアロンのみ）
+- トポロジ対応（全ノードが全バックエンドに到達できる前提）
+
+## 3. 調査結果
+
+設計に影響する事実を整理する。「要検証」としたものは公式ドキュメントに記載がなく、実機確認が必要な項目（[§16.1](#161-要実機検証事項) に一覧）。
+
+### 3.1 Windows Server iSCSI Target Server
+
+**操作手段**: PowerShell の `IscsiTarget` モジュール（26 cmdlet）。内部的には WMI (`root\wmi` の `WT_*` クラス) を使用している。主に使うのは以下。
+
+| 操作 | cmdlet | 設計上の注意点 |
+|---|---|---|
+| 仮想ディスク作成 | `New-IscsiVirtualDisk -Path -SizeBytes` | **`.vhdx` のみ**。既定は容量可変 (dynamic)。`-UseFixed` で固定。固定はゼロクリアが走り時間がかかる（`-DoNotClearData` は旧データ露出のため非推奨）。既存パスを指定するとエラー |
+| 仮想ディスク削除 | `Remove-IscsiVirtualDisk` | **オブジェクトのみ削除し、VHDX ファイルは残る**。ファイル削除は Agent が自分で行う必要がある |
+| 仮想ディスク拡張 | `Resize-IscsiVirtualDisk -SizeBytes` | VHDX は**オンラインのままリサイズ可能**。ただしイニシエータ側は自動では認識しない（再スキャンが必要） |
+| ターゲット作成 | `New-IscsiServerTarget -TargetName` | `-InitiatorIds` は任意。未指定ならどのイニシエータも接続できない |
+| ターゲット設定 | `Set-IscsiServerTarget` | `-InitiatorIds`（`IQN:<iqn>` / `IPAddress:` / `DNSName:` / `MACAddress:` 形式）、`-EnableChap` / `-Chap`、`-TargetIqn`、`-Description`、`-Enable` |
+| マッピング | `Add-` / `Remove-IscsiVirtualDiskTargetMapping` | ターゲットと仮想ディスクを LUN として紐付ける |
+| スナップショット | `Checkpoint-IscsiVirtualDisk` / `Export-IscsiVirtualDiskSnapshot` | VSS ベース。エクスポートすると読み取り専用の仮想ディスクとして公開できる |
+
+**スケーラビリティ上限**（[公式ドキュメント](https://learn.microsoft.com/en-us/windows-server/storage/iscsi/iscsi-target-server-limits)。Windows Server 2016 までを前提とした記述で、以降のバージョンでの値は要検証）:
+
+| 項目 | 上限 | 強制 |
+|---|---|---|
+| サーバーあたりのターゲット数 | **256** | テスト済み上限（強制なし） |
+| サーバーあたりの仮想ディスク数 | **512** | テスト済み上限（強制なし） |
+| ターゲットあたりの仮想ディスク (LUN) 数 | 256 | 強制 |
+| ターゲットあたりの同時セッション数 | 544 | 記載が矛盾 |
+| 仮想ディスクあたりのスナップショット数 | 512 | 強制 |
+| VHDX 最大サイズ | 64 TB | 強制 |
+| ポータル (IP アドレス) 数 | 64 | 強制 |
+
+**その他の制約**:
+
+- **Unmap 非対応**。dynamic VHDX は使用に応じて拡大するが、ゲスト側で `fstrim` しても縮小しない。
+- LU のクローン、書き込み可能スナップショットは非対応。差分 (differencing) VHDX は使えるが、差分ディスクのスナップショットは取れない。
+- 仮想ディスクの配置先は NTFS / ReFS のローカルボリュームのみ（ネットワークパス、圧縮・スパースフォルダは不可）。
+- セッションあたりのコネクション数は 1（MC/S 非対応）、MPIO は対応。
+
+### 3.2 CSI 仕様
+
+調査時点の最新は **v1.14.0**。設計に関わる規定:
+
+- `node_id` は最大 256 バイト（後方互換のため 128 バイト以下を推奨）。その他の文字列フィールドは原則 128 バイト、`map<string,string>` は 4 KiB。
+- `NodeUnstageVolumeRequest` に含まれるのは `volume_id` と `staging_target_path` **のみ**。`publish_context` も `volume_context` も渡されないため、ログアウトに必要な接続情報は Node Plugin 側で永続化しておく必要がある。
+- 同一ボリュームに対する操作が進行中の場合は `ABORTED` を返す（呼び出し側が指数バックオフでリトライ）。
+- `CreateVolume`: 同名で非互換なボリュームが既にあれば `ALREADY_EXISTS`。
+- `ControllerPublishVolume`: MULTI_NODE でないボリュームが別ノードに公開済みなら `FAILED_PRECONDITION`。
+
+### 3.3 Linux ノード側 (open-iscsi) と先行事例
+
+- [kubernetes-csi/csi-driver-iscsi](https://github.com/kubernetes-csi/csi-driver-iscsi) は Alpha で、既存ターゲットへの接続のみ（動的プロビジョニングなし）。コンテナ内の `iscsiadm` は使わず、ホストのルートを `/host` にマウントして **`chroot /host iscsiadm`** でホスト側のバイナリを実行する。`hostNetwork: true` と `privileged: true` が必須（iscsid との通信に使う抽象 UNIX ソケットがネットワーク名前空間に紐づくため）。
+- [democratic-csi](https://github.com/democratic-csi/democratic-csi) は同様に `nsenter` でホストの `iscsiadm` を実行する方式を持つ。
+- [kubernetes-csi/csi-lib-iscsi](https://github.com/kubernetes-csi/csi-lib-iscsi) は `iscsiadm` のラッパーライブラリだが、タグ付きリリースが存在しない。
+
+いずれもホスト側に open-iscsi (`iscsid`) がインストール・起動済みであることを前提としている。本ドライバもこれに倣う。
+
+## 4. アーキテクチャ
+
+```mermaid
+flowchart LR
+  subgraph k8s["Kubernetes クラスタ"]
+    subgraph ctrl["Controller Pod (Deployment)"]
+      sidecars["external-provisioner<br/>external-attacher<br/>external-resizer"]
+      controller["csi-winsrv-iscsi<br/>controller"]
+      sidecars -- "CSI gRPC (UDS)" --> controller
+    end
+    subgraph node["各ノード (DaemonSet)"]
+      kubelet["kubelet"]
+      nodeplugin["csi-winsrv-iscsi<br/>node"]
+      iscsid["ホストの iscsid"]
+      kubelet -- "CSI gRPC (UDS)" --> nodeplugin
+      nodeplugin -- "chroot /host iscsiadm" --> iscsid
+    end
+  end
+  subgraph win["Windows Server"]
+    agent["csi-winsrv-iscsi-agent<br/>(Windows サービス)"]
+    target["iSCSI Target Server"]
+    vhdx[("VHDX ファイル")]
+    agent -- "PowerShell<br/>IscsiTarget モジュール" --> target
+    target --- vhdx
+  end
+  controller -- "gRPC + mTLS<br/>(制御プレーン)" --> agent
+  iscsid -- "iSCSI 3260/tcp<br/>(データプレーン)" --> target
+```
+
+ポイント:
+
+- **制御プレーン**（Controller → Agent）と**データプレーン**（ノード → iSCSI Target Server）は完全に分離する。Agent や Controller が停止しても、マウント済みボリュームの I/O には影響しない。
+- Node Plugin は Agent と通信しない。必要な接続情報は Controller が `publish_context` として渡す。
+- **状態の正本は Windows Server 上の iSCSI Target Server の構成そのもの**とする。Agent も Controller も独自のデータベースを持たない（ステートレス）。
+
+### 4.1 ボリュームとターゲットの対応: 1 ボリューム = 1 ターゲット
+
+1 つの CSI ボリュームを「VHDX 1 個 + iSCSI ターゲット 1 個 + LUN 0 のマッピング 1 個」で表現する。
+
+```
+CSI Volume  pvc-0b5f…            (volume_id: winsrv01/default/pvc-0b5f…)
+  ├─ iSCSI Target   TargetName = pvc-0b5f…     InitiatorIds = [アタッチ先ノードの IQN]
+  └─ Virtual Disk   D:\iSCSIVirtualDisks\csi\pvc-0b5f….vhdx   → LUN 0
+```
+
+採用理由:
+
+- アクセス制御 (InitiatorIds) がボリューム単位になり、`ControllerPublish` / `Unpublish` と 1:1 に対応する。
+- ノード側ではアタッチ = ターゲットへのログイン、デタッチ = ログアウトとなり、セッションを他ボリュームと共有しない。LUN の動的な追加・削除に伴う再スキャンや stale デバイスの問題を避けられる。
+- 将来 CHAP を導入する際にボリューム単位でシークレットを分けられる。
+
+トレードオフ: **Windows Server 1 台あたりのボリューム数が約 256 に制限される**（テスト済み上限であり強制ではない）。この上限は想定規模に対して許容できることを確認済み（2026-12-02 決定）。これを超える規模が必要になった場合は、バックエンドの Windows Server を増やして対応する（[§5.2](#52-バックエンドとプール)）。「1 ノード = 1 ターゲット」方式との比較は [§15](#15-検討した代替案) を参照。
+
+## 5. データモデル
+
+### 5.1 名前と ID
+
+| 名前 | 定義 | 例 |
+|---|---|---|
+| ドライバ名 | CSI ドライバ名（**仮称**。[§16.2](#162-未決事項) Q1） | `winsrv-iscsi.csi.example.com` |
+| backend | Controller の設定で定義する Agent（= Windows Server）の名前。`[a-z0-9-]{1,20}` | `winsrv01` |
+| pool | Agent の設定で定義する VHDX 配置ディレクトリの名前。`[a-z0-9-]{1,20}` | `default` |
+| volumeName | Windows 側リソース名。ターゲット名と VHDX ファイル名に使う | `pvc-0b5f…` |
+| volume_id | `<backend>/<pool>/<volumeName>` | `winsrv01/default/pvc-0b5f…` |
+| node_id | **ノードのイニシエータ IQN そのもの** | `iqn.2004-10.com.ubuntu:01:8f3a…` |
+
+**volumeName の決定規則**: `CreateVolumeRequest.name` が `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` に一致すればそのまま使う（Kubernetes の `pvc-<uuid>` はこれに該当）。一致しなければ `csi-` + `sha256(name)` の先頭 32 桁 (hex) とする。いずれも `name` から決定的に導出されるため、`CreateVolume` の冪等性が保たれる。
+
+**node_id を IQN にする理由**: Controller が `ControllerPublishVolume` で受け取った `node_id` を、Kubernetes API を参照することなくそのまま InitiatorIds に設定できる。Controller を CO 非依存・ステートレスに保てる。Node Plugin はホストの `/etc/iscsi/initiatorname.iscsi` から IQN を読み取り、128 バイトを超える場合は起動を失敗させる。
+
+> **前提条件**: 各ノードの IQN はクラスタ内で一意でなければならない。VM テンプレートから複製したノードは IQN が重複していることがあるため、導入手順で確認を求める。
+
+### 5.2 バックエンドとプール
+
+- **backend**: Controller は複数の Agent を設定として持てる。StorageClass の `backend` パラメータで選択する。スケールアウト（256 ボリューム上限への対処）と、用途別のサーバー使い分けを可能にする。
+- **pool**: VHDX を置くディレクトリは、StorageClass から任意のパスを指定させず、**Agent 側の設定で名前付きプールとして定義したものだけ**を選べるようにする。Kubernetes 側の権限で Windows Server 上の任意パスを操作できないようにするため。
+
+### 5.3 管理メタデータ
+
+Agent は自分が作成したリソースに目印を付け、**目印のないリソースは操作・削除しない**（同じ Windows Server を他用途の iSCSI ターゲットと共用しても安全にするため）。
+
+- ターゲットと仮想ディスクの `Description` に `csi-winsrv-iscsi/v1 name=<CSI の name>` を記録する。
+- 容量、ターゲット IQN、許可済みイニシエータは都度 `Get-IscsiVirtualDisk` / `Get-IscsiServerTarget` から取得する。ターゲット IQN は Windows が自動採番した値を**読み取って使い**、命名規則を仮定しない。
+
+### 5.4 StorageClass パラメータ
+
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: winsrv-iscsi
+provisioner: winsrv-iscsi.csi.example.com   # 仮称
+parameters:
+  backend: winsrv01                 # 必須: Controller 設定の backend 名
+  pool: default                     # 任意: 既定は Agent 設定の先頭のプール
+  vhdType: dynamic                  # 任意: dynamic (既定) | fixed
+  csi.storage.k8s.io/fstype: ext4   # 任意: ext4 (既定) | xfs
+allowVolumeExpansion: true
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+```
+
+### 5.5 コンテキスト
+
+| | 内容 | 備考 |
+|---|---|---|
+| `volume_context` | `backend`, `pool`（参考情報のみ） | PV に焼き込まれ変更不可のため、接続情報は入れない |
+| `publish_context` | `targetIqn`, `portals`（カンマ区切り）, `lun` | アタッチのたびに Agent から最新値を取得するので、ポータル変更に追従できる |
+
+## 6. CSI RPC 設計
+
+### 6.1 対応する Capability
+
+| サービス | Capability | マイルストーン |
+|---|---|---|
+| Plugin | `CONTROLLER_SERVICE`, `VolumeExpansion.ONLINE` | M2 / M3 |
+| Controller | `CREATE_DELETE_VOLUME`, `PUBLISH_UNPUBLISH_VOLUME` | M2 |
+| Controller | `EXPAND_VOLUME`, `GET_CAPACITY` | M3 |
+| Node | `STAGE_UNSTAGE_VOLUME` | M2 |
+| Node | `GET_VOLUME_STATS`, `EXPAND_VOLUME` | M3 |
+
+対応アクセスモードは `SINGLE_NODE_WRITER` と `SINGLE_NODE_READER_ONLY`。`MULTI_NODE_*` は `InvalidArgument` で拒否する。
+
+### 6.2 全体フロー
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant P as external-provisioner / attacher
+  participant C as Controller
+  participant A as Agent (Windows)
+  participant K as kubelet
+  participant N as Node Plugin
+  participant T as iSCSI Target Server
+
+  P->>C: CreateVolume(name, 容量, parameters)
+  C->>A: CreateVolume(pool, volumeName, size)
+  A->>T: VHDX 作成 → ターゲット作成 → LUN 0 にマップ
+  A-->>C: Volume(容量, targetIqn)
+  C-->>P: volume_id
+
+  P->>C: ControllerPublishVolume(volume_id, node_id = IQN)
+  C->>A: AllowInitiator(volume, IQN)
+  A->>T: InitiatorIds に IQN を追加
+  C-->>P: publish_context(targetIqn, portals, lun)
+
+  K->>N: NodeStageVolume(publish_context)
+  N->>T: iscsiadm ログイン
+  N->>N: デバイス出現待ち → mkfs → staging にマウント
+  K->>N: NodePublishVolume
+  N->>N: staging → Pod のパスへ bind mount
+```
+
+削除時はこの逆順（`NodeUnpublish` → `NodeUnstage` → `ControllerUnpublish` → `DeleteVolume`）となる。
+
+### 6.3 Controller Service
+
+| RPC | 処理 |
+|---|---|
+| `CreateVolume` | パラメータ検証 → 容量を MiB 単位に切り上げ（未指定時 1 GiB）→ `Agent.CreateVolume`。既存で容量が要求範囲内なら既存を返し、範囲外なら `ALREADY_EXISTS` |
+| `DeleteVolume` | `Agent.DeleteVolume`。存在しなければ成功を返す。アクティブなセッションが残っていれば `FAILED_PRECONDITION` |
+| `ControllerPublishVolume` | `node_id` を IQN として検証 → `Agent.AllowInitiator`。別の IQN が許可済みなら `FAILED_PRECONDITION`（メッセージにその IQN を含める）。同じ IQN が許可済みなら成功（冪等） |
+| `ControllerUnpublishVolume` | `Agent.DenyInitiator`。ボリュームやイニシエータが存在しなければ成功を返す |
+| `ControllerExpandVolume` | `Agent.ExpandVolume`。`node_expansion_required = true` を返す |
+| `ValidateVolumeCapabilities` | アクセスモードと fstype の検証のみ |
+| `GetCapacity` | `Agent.GetCapacity`（プールのあるボリュームの空き容量） |
+
+共通事項:
+
+- `volume_id` ごとのインメモリロックを持ち、同一ボリュームへの並行操作には `ABORTED` を返す。
+- Agent のエラーコードは CSI のエラーコードへほぼそのまま対応付ける（Agent の API を CSI のエラーモデルに合わせて設計する）。Agent に到達できない場合は `UNAVAILABLE`。
+
+### 6.4 Node Service
+
+**ホストの `iscsiadm` を `chroot /host` 経由で実行する**（[§3.3](#33-linux-ノード側-open-iscsi-と先行事例) の先行事例と同じ方式）。コンテナ内に open-iscsi を同梱すると、ホストの `iscsid` とのバージョン不整合が起きうるため。
+
+| RPC | 処理 |
+|---|---|
+| `NodeGetInfo` | `/host/etc/iscsi/initiatorname.iscsi` から IQN を読み `node_id` として返す |
+| `NodeStageVolume` | ① ステージ情報を永続化 → ② ノードレコード作成 (`-o new`、`node.startup=manual`) → ③ ログイン → ④ `/dev/disk/by-path/ip-<portal>-iscsi-<iqn>-lun-<lun>` の出現待ち → ⑤ ファイルシステムの場合は未フォーマットなら mkfs し、staging パスへマウント |
+| `NodeUnstageVolume` | ① ステージ情報を読む → ② アンマウント → ③ ログアウト → ④ ノードレコード削除 (`-o delete`) → ⑤ ステージ情報を削除 |
+| `NodePublishVolume` | ファイルシステム: staging → target へ bind mount（`readonly` なら `ro`）。ブロック: デバイスファイルを target へ bind mount |
+| `NodeUnpublishVolume` | アンマウントして target パスを削除 |
+| `NodeExpandVolume` | iSCSI セッションを再スキャン → ブロックデバイスのサイズ変化を待つ → ファイルシステムを拡張 (`resize2fs` / `xfs_growfs`) |
+| `NodeGetVolumeStats` | ファイルシステム: `statfs`。ブロック: デバイスサイズ |
+
+設計上の要点:
+
+- **ステージ情報の永続化**: `NodeUnstageVolume` には接続情報が渡されない（[§3.2](#32-csi-仕様)）ため、`NodeStageVolume` の**最初に** `targetIqn` / `portals` / `lun` を `/var/lib/kubelet/plugins/<ドライバ名>/volumes/<sha256(volume_id)>.json` へ書き出す。ログインより前に書くことで、途中で失敗しても後始末ができる。ステージ情報がなく、staging パスにマウントもなければ、`NodeUnstageVolume` は成功を返す。
+- **冪等性**: `iscsiadm` の終了コード 15（セッションが既に存在）はログイン成功、21（対象なし）はログアウト成功として扱う。マウント済みなら同じデバイスであることを確認して成功を返す。
+- **`node.startup=manual`**: ノード再起動後の自動ログインはさせない。再起動後は kubelet が改めて `NodeStageVolume` を呼ぶため、そこで再ログインする。
+- フォーマットとマウントは `k8s.io/mount-utils` (`SafeFormatAndMount`, `ResizeFs`) を使う。
+- `iscsiadm` の呼び出しは自前の薄いラッパー (`internal/iscsi`) で行う。必要なコマンドは 6 種程度と少なく、csi-lib-iscsi にはタグ付きリリースがないため依存しない。
+- Unmap 非対応（[§3.1](#31-windows-server-iscsi-target-server)）のため、`discard` マウントオプションは付けない。
+
+## 7. Agent 設計
+
+### 7.1 API
+
+gRPC で提供する。CSI 自体が gRPC であり Go の依存を増やさずに済むこと、型付きのスキーマとエラーコードが得られることが理由。
+
+```proto
+syntax = "proto3";
+package csiwinsrviscsi.agent.v1;
+
+service Agent {
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);          // バージョン、プール一覧、ポータル
+  rpc CreateVolume(CreateVolumeRequest) returns (Volume);
+  rpc GetVolume(GetVolumeRequest) returns (Volume);
+  rpc ListVolumes(ListVolumesRequest) returns (ListVolumesResponse);
+  rpc DeleteVolume(DeleteVolumeRequest) returns (DeleteVolumeResponse);
+  rpc ExpandVolume(ExpandVolumeRequest) returns (Volume);
+  rpc AllowInitiator(AllowInitiatorRequest) returns (Volume);     // exclusive 指定で他 IQN があれば拒否
+  rpc DenyInitiator(DenyInitiatorRequest) returns (Volume);
+  rpc GetCapacity(GetCapacityRequest) returns (GetCapacityResponse);
+}
+
+message Volume {
+  string pool = 1;
+  string name = 2;                      // volumeName
+  string csi_name = 3;                  // Description に記録した CSI の name
+  int64 capacity_bytes = 4;
+  VhdType vhd_type = 5;
+  string target_iqn = 6;
+  repeated string portals = 7;          // "host:port"
+  uint32 lun = 8;
+  repeated string initiator_iqns = 9;   // 許可済みイニシエータ
+  uint32 active_sessions = 10;
+}
+```
+
+エラーコードの規約:
+
+| 状況 | gRPC コード |
+|---|---|
+| 名前・サイズ・プールが不正 | `INVALID_ARGUMENT` |
+| 対象が存在しない (`Get` / `Expand` / `Allow`) | `NOT_FOUND` |
+| 同名で非互換なリソースが存在、または管理対象外のリソースと名前が衝突 | `ALREADY_EXISTS` |
+| 別のイニシエータが許可済み (exclusive)、セッションが残ったままの削除 | `FAILED_PRECONDITION` |
+| 同じボリュームへの操作が進行中 | `ABORTED` |
+| プールの空き容量不足 | `RESOURCE_EXHAUSTED` |
+
+`DeleteVolume` と `DenyInitiator` は対象が存在しなくても成功を返す。
+
+### 7.2 iSCSI Target Server の操作方法
+
+**Windows PowerShell 5.1 (`powershell.exe`) を子プロセスとして起動し、`IscsiTarget` モジュールの cmdlet を実行する。** 操作は `targetserver.Backend` インターフェースの背後に隠し、次の 2 実装を用意する。
+
+- `powershell`: 本番用の実装
+- `fake`: インメモリ実装。macOS / Linux 上での開発、単体テスト、csi-sanity で使う
+
+実装方針:
+
+- スクリプト本体は `go:embed` で埋め込んだ**固定文字列**とし、`-EncodedCommand` で渡す。**リクエスト由来の値をスクリプト文字列に連結しない**。パラメータは JSON にして標準入力から渡し、スクリプト側で `ConvertFrom-Json` する（インジェクション対策）。
+- 結果は `ConvertTo-Json -Compress` で標準出力に返し、Go 側で構造体にデコードする。
+- **エラーメッセージの文字列解析はしない**。Windows の表示言語によってメッセージが変わるため、「存在しない」「既に存在する」の判定は、操作の前に `Get-*` で状態を確認することで行う。
+- PowerShell の起動コスト（1 回あたり数百 ms〜1 秒程度の見込み、要検証）はプロビジョニング操作としては許容範囲と考える。問題になれば、常駐 PowerShell プロセスの再利用や WMI 直接呼び出しへ、インターフェースを変えずに差し替える。
+
+### 7.3 各操作の手順
+
+すべて「あるべき状態になっているか確認し、なっていなければ作る」という ensure 方式で実装し、どの段階で失敗しても同じリクエストのリトライで収束させる。
+
+**CreateVolume**
+
+1. プール名からディレクトリを解決し、`<poolDir>\<volumeName>.vhdx` を組み立てる（パスがプール配下に収まることを検証）
+2. 仮想ディスクを ensure: なければ `New-IscsiVirtualDisk`、`Description` に管理メタデータを設定
+3. ターゲットを ensure: なければ `New-IscsiServerTarget`（InitiatorIds なし = 誰も接続不可）、`Description` を設定
+4. マッピングを ensure: `Add-IscsiVirtualDiskTargetMapping -Lun 0`
+5. 現在の状態を読み取って `Volume` を返す
+
+**DeleteVolume**（作成の逆順）
+
+1. 管理メタデータを確認（管理対象外なら何もせずエラー）。アクティブなセッションがあれば `FAILED_PRECONDITION`
+2. マッピング削除 → ターゲット削除 → `Remove-IscsiVirtualDisk`
+3. **VHDX ファイルを削除**（cmdlet はファイルを消さないため）。パスは `volume_id` から導出できるので、2 と 3 の間で失敗してもリトライで削除できる
+
+**AllowInitiator / DenyInitiator**
+
+`Set-IscsiServerTarget -InitiatorIds` はリスト全体を置き換える想定（要検証）のため、ボリュームロックの中で「現在値を取得 → 追加または除去 → 設定」を行う。
+
+**ExpandVolume**
+
+`Resize-IscsiVirtualDisk -SizeBytes`。現在のサイズが要求以上なら何もしない。縮小は拒否する。
+
+### 7.4 並行制御と長時間操作
+
+- ボリューム名をキーとする排他ロックを持ち、同一ボリュームへの操作が進行中なら `ABORTED` を即座に返す。
+- **cmdlet の実行はリクエストのコンテキストから切り離す**。固定 VHDX の作成はゼロクリアのため長時間かかりうる。呼び出し側がタイムアウトしても Agent は処理を継続し、その間のリトライには `ABORTED` を返し、完了後のリトライには作成済みのボリュームを返す。external-provisioner のリトライ動作とそのまま噛み合う。
+- 異なるボリュームへの操作は並行実行する（同時実行数の上限を設定可能にする）。
+
+### 7.5 Windows サービスとしての実装
+
+- `golang.org/x/sys/windows/svc` で Windows サービスとして動作する。サブコマンド `install` / `uninstall` / `run` を持つ単一バイナリ `csi-winsrv-iscsi-agent.exe`。
+- 実行アカウントは `LocalSystem`（iSCSI Target Server の管理に管理者権限が必要なため）。
+- ログは構造化ログ (`log/slog`) をファイルへ出力し、サービスの開始・停止・致命的エラーは Windows イベントログにも記録する。
+- 前提: `Install-WindowsFeature FS-iSCSITarget-Server` が済んでいること。起動時に確認し、未導入なら明確なエラーで終了する。
+
+設定ファイル（`C:\ProgramData\csi-winsrv-iscsi\agent.yaml`）:
+
+```yaml
+listen: "0.0.0.0:9443"
+tls:
+  certFile: 'C:\ProgramData\csi-winsrv-iscsi\tls\server.crt'
+  keyFile:  'C:\ProgramData\csi-winsrv-iscsi\tls\server.key'
+  clientCAFile: 'C:\ProgramData\csi-winsrv-iscsi\tls\ca.crt'
+  allowedClientNames: ["csi-winsrv-iscsi-controller"]   # クライアント証明書の SAN
+iscsi:
+  portals: ["192.0.2.10:3260"]   # ノードから到達可能なアドレス。省略時は自動検出
+pools:
+  - name: default
+    path: 'D:\iSCSIVirtualDisks\csi'
+limits:
+  maxVolumeSizeBytes: 1099511627776   # 1 TiB
+  maxConcurrentOperations: 4
+```
+
+## 8. セキュリティ
+
+| 対象 | 対策 |
+|---|---|
+| Controller ⇔ Agent | **mTLS 必須**。Agent はクライアント証明書を専用 CA で検証し、SAN の許可リストと照合する。平文モードは提供しない |
+| Agent の権限範囲 | `LocalSystem` で動くため、API を必要最小限に絞る。操作対象は設定済みプール配下の `.vhdx` と、管理メタデータの付いたリソースのみ。名前は厳格な正規表現で検証 |
+| コマンドインジェクション | PowerShell スクリプトは固定、パラメータは JSON でデータとして渡す（[§7.2](#72-iscsi-target-server-の操作方法)） |
+| ボリュームへのアクセス制御 | ターゲットごとの InitiatorIds（IQN）。`ControllerPublish` されたノードの IQN のみ許可 |
+| Node Plugin | `privileged` + `hostNetwork` が必須（iSCSI とマウント操作のため）。専用 Namespace に配置し、Pod Security は `privileged` とする |
+| 証明書の配布 | Controller 側は Secret としてマウント（cert-manager で発行可能）。Agent 側は手動配置。ローテーション時はファイル再読み込みで対応 |
+
+**v1 の既知のリスク**: IQN は自己申告値であり、ストレージネットワークに到達できる攻撃者は詐称できる。また iSCSI のデータ通信は暗号化されない。v1 では**ストレージ用ネットワークの分離**と Windows ファイアウォールでの接続元制限を導入の前提条件とし、CHAP は M4 で対応する。
+
+## 9. 障害時の挙動
+
+| 障害 | 影響と回復 |
+|---|---|
+| Agent 停止 | 作成・削除・アタッチ・拡張が `UNAVAILABLE` で失敗し、サイドカーがリトライする。**マウント済みボリュームの I/O には影響しない** |
+| Controller 停止 | 同上。Deployment により再起動される |
+| Windows Server 再起動 | iSCSI セッションが切断される。open-iscsi が再接続を試み、`replacement_timeout`（既定 120 秒）を超えると I/O エラーとなりファイルシステムが読み取り専用になりうる。ターゲット構成は永続化されているため、復帰後は再接続できる。計画停止時は事前に Pod を退避する運用とする |
+| Node Plugin 再起動 | iSCSI セッションとマウントはホスト側に残るため影響なし |
+| ノード障害 | VolumeAttachment が削除されると `ControllerUnpublish` により ACL から IQN が外れる。既存セッションが即座に切断されるかは要検証（[§16.1](#161-要実機検証事項) V2）。切断されない場合はターゲットの無効化→有効化でセッションを強制切断する |
+| 作成・削除の途中失敗 | ensure 方式のためリトライで収束する。PVC が先に消えた等でリトライされない孤児リソースは、`ListVolumes` と PV 一覧の突き合わせで検出する（ツール化は M3 以降） |
+
+## 10. デプロイ
+
+**Kubernetes 側**
+
+- `CSIDriver` オブジェクト: `attachRequired: true`、`podInfoOnMount: false`、`fsGroupPolicy: File`、`volumeLifecycleModes: [Persistent]`
+- Controller: Deployment（レプリカ 2 + リーダー選出）。サイドカーは external-provisioner / external-attacher / external-resizer / livenessprobe。バックエンド設定は Secret からマウント
+- Node Plugin: DaemonSet。サイドカーは node-driver-registrar / livenessprobe。`hostNetwork: true`、`privileged: true`。ホストの `/` を `/host` に、`/var/lib/kubelet` を `Bidirectional` で、`/dev` をマウント
+- サイドカーのバージョンは実装時点の最新安定版に固定する
+- マニフェストは kustomize ベースで `deploy/` に置く（Helm chart 化は要望次第）
+
+Controller のバックエンド設定:
+
+```yaml
+backends:
+  - name: winsrv01
+    endpoint: winsrv01.example.internal:9443
+    tls:
+      caFile: /etc/csi-winsrv-iscsi/tls/ca.crt
+      certFile: /etc/csi-winsrv-iscsi/tls/tls.crt
+      keyFile: /etc/csi-winsrv-iscsi/tls/tls.key
+    portals: []   # 指定すると Agent の報告値を上書き
+```
+
+**ノードの前提条件**: open-iscsi がインストールされ `iscsid` が起動していること、IQN が一意であること。
+
+**Windows Server 側**: iSCSI Target Server 役割の追加 → Agent バイナリと設定・証明書の配置 → `csi-winsrv-iscsi-agent.exe install` → ファイアウォールで Agent ポート（Controller からのみ）と 3260/tcp（ノードからのみ）を許可。
+
+## 11. リポジトリ構成
+
+```
+cmd/
+  csi-winsrv-iscsi/          # Linux 用。サブコマンド controller / node（同一イメージ）
+  csi-winsrv-iscsi-agent/    # Windows 用。サブコマンド run / install / uninstall
+api/
+  agent/v1/agent.proto       # Agent の gRPC 定義と生成コード
+internal/
+  driver/                    # CSI Identity / Controller / Node の実装
+  agentclient/               # Controller から Agent を呼ぶクライアント（backend 管理、mTLS）と、その fake
+  agent/
+    server/                  # gRPC サーバー、ロック、長時間操作の管理
+    targetserver/            # Backend インターフェース
+      powershell/            #   本番実装（.ps1 を go:embed）
+      fake/                  #   インメモリ実装
+    winsvc/                  # Windows サービス連携（build tag: windows）
+  iscsi/                     # iscsiadm ラッパー
+  volumeid/                  # volume_id / volumeName の生成と解析
+deploy/                      # kustomize マニフェスト
+docs/
+  design.md                  # 本ドキュメント
+.golangci.yml                # golden config ベースの lint / フォーマット設定
+```
+
+- Go モジュールパスは `github.com/bear-san/csi-winsrv-iscsi`。
+- Agent の Windows 依存コードは `winsvc` と `targetserver/powershell` に閉じ込め、それ以外は macOS / Linux でもビルド・テストできるようにする。
+- ドライバ用コンテナイメージは `mkfs.ext4` / `mkfs.xfs` / `mount` / `chroot` などが必要なため、Debian slim ベースとする。
+
+### 11.1 実装規約
+
+すべての実装に適用する（2026-12-02 決定）。Go / CSI / Kubernetes コンポーネントの実装上のベストプラクティスを含む詳細は、リポジトリ直下の [CLAUDE.md](../CLAUDE.md) にまとめている。
+
+| 規約 | 内容 |
+|---|---|
+| lint / フォーマット | [golden config for golangci-lint](https://github.com/maratori/golangci-lint-config) をベースにした `.golangci.yml` を置き、`golangci-lint` で強制する。CI で違反をエラーとし、`//nolint` は理由の記載を必須とする |
+| テスト | 関数ごとにユニットテストを書く。外部との境界（Agent の gRPC クライアント、iSCSI Target Server の操作、`iscsiadm`、マウンタ）はインターフェースで切り、fake 実装を使ってテストする |
+| コメント | **WHY（なぜそうするのか）だけを書き、WHAT（何をしているか）は書かない**。godoc などの 1 行コメントは例外 |
+
+## 12. テスト戦略
+
+| レベル | 内容 | 実行環境 |
+|---|---|---|
+| 単体テスト | 関数ごとに用意する。Agent の fake クライアント、`targetserver/fake`、`iscsiadm` とマウンタのフェイクを使い、冪等性・エラー対応・並行制御を検証 | どこでも |
+| CSI 適合性 | [csi-test](https://github.com/kubernetes-csi/csi-test) の `csi-sanity` を、フェイクのバックエンドで動かしたドライバに対して実行 | Linux (CI) |
+| Agent 結合テスト | 実際の iSCSI Target Server に対して `powershell` 実装を検証（build tag `integration`） | Windows Server VM |
+| E2E | Kubernetes の外部ストレージ E2E スイート (`-storage.testdriver`) を実クラスタで実行 | Linux ノードの VM + Windows Server VM |
+
+iSCSI はホストのカーネルと `iscsid` に依存するため、kind などコンテナ内クラスタでの E2E は対象外とする。
+
+## 13. 可観測性
+
+- ログ: 全コンポーネントで `log/slog` による構造化ログ。CSI リクエストごとに `volume_id` と操作名を付与し、Controller → Agent 間は gRPC メタデータでリクエスト ID を引き回す。
+- メトリクス（M3）: Controller / Node は Prometheus 形式で CSI 操作の件数と所要時間を公開。Agent は cmdlet の実行時間、ボリューム数、プール空き容量を公開。
+- ヘルスチェック: CSI `Probe` は、Controller では Agent への到達性を、Node では `iscsid` との疎通を確認する。
+
+## 14. マイルストーン
+
+| | 内容 | 完了条件 |
+|---|---|---|
+| **M0** | 実機検証（[§16.1](#161-要実機検証事項)）と未決事項の確定 | 設計の前提が確認され、本ドキュメントが更新されている |
+| **M1** | Agent: proto 定義、`fake` / `powershell` バックエンド、Create / Delete / Get / Allow / Deny、mTLS、Windows サービス化 | Windows Server 上で結合テストが通る |
+| **M2** | Controller と Node Plugin の基本機能、マニフェスト | PVC 作成 → Pod からマウント → 削除が通り、csi-sanity が通る |
+| **M3** | ボリューム拡張、raw ブロック、`GetCapacity`、メトリクス、孤児検出 | 外部ストレージ E2E の該当スイートが通る |
+| **M4** | CHAP、スナップショット／クローン、マルチパス（優先度は要相談） | — |
+
+## 15. 検討した代替案
+
+| 論点 | 採用 | 不採用とした案と理由 |
+|---|---|---|
+| ターゲットの粒度 | 1 ボリューム = 1 ターゲット | **1 ノード = 1 ターゲット**（ボリュームを LUN として追加）: ボリューム数上限が 512 に伸びるが、LUN の動的な追加・削除に伴う再スキャンと stale デバイスの処理が必要になり、セッションを共有するためデタッチ時の安全確認も複雑になる。アクセス制御もノード単位に粗くなる |
+| Windows の操作経路 | 常駐 Agent | **WinRM / SSH で Controller から直接 PowerShell を実行**: 要件（Agent を置く）に反するうえ、Kubernetes 側に Windows の管理者資格情報を置くことになり、権限範囲を絞れない |
+| Agent の実装方式 | PowerShell cmdlet 呼び出し | **WMI (`WT_*` クラス) を Go から直接呼ぶ**: 高速だが、クラスの公式ドキュメントが乏しく実装・保守コストが高い。インターフェースで隔離し、必要になれば差し替える |
+| Agent の API | gRPC | **REST**: 技術的な問題はないが、CSI と同じ gRPC に揃えたほうが依存とエラーモデルを統一できる |
+| node_id | イニシエータ IQN | **ノード名**: Controller が IQN を得るために Kubernetes API を参照する必要が生じる。**専用 iface に決定的な IQN を設定**: ホストの既定 IQN に依存しなくなり IQN 重複問題も避けられるが、ノード側の構成が増える。IQN 重複が実運用で問題になれば再検討する |
+| ノードでの iSCSI 操作 | ホストの `iscsiadm` を chroot で実行 | **コンテナ内で iscsid を動かす**: ホストの iscsid と競合しうる。**csi-lib-iscsi を使う**: タグ付きリリースがなく、必要な機能も少ない |
+| アクセス制御のタイミング | `ControllerPublish` で IQN を許可 | **アタッチ処理を省略し全ノードを常時許可 (`IQN:*`)**: external-attacher が不要になるが、どのノードからも全ボリュームに接続でき、フェンシングができない |
+
+## 16. 要検証事項と未決事項
+
+### 16.1 要実機検証事項
+
+公式ドキュメントに記載がなく、M0 で実機確認する。結果によっては設計を修正する。
+
+| # | 項目 | 設計への影響 |
+|---|---|---|
+| V1 | `Set-IscsiServerTarget -InitiatorIds` はリスト全体の置き換えか | `AllowInitiator` / `DenyInitiator` の実装 |
+| V2 | InitiatorIds から外したとき、またはターゲットを削除したとき、既存セッションは切断されるか | ノード障害時のフェンシング、`DeleteVolume` の事前チェック |
+| V3 | `TargetName` の文字種・長さの制約と、自動採番される IQN の形式 | volumeName の規則（`pvc-<uuid>` の 40 文字が使えるか） |
+| V4 | スケーラビリティ上限は Windows Server 2019 / 2022 / 2025 でも同じか | サーバーあたりのボリューム数の目安 |
+| V5 | オンライン拡張後、Linux 側で再スキャンのみで新サイズを認識できるか | `NodeExpandVolume` の手順 |
+| V6 | `Description` の最大長 | 管理メタデータの形式 |
+| V7 | PowerShell の起動を含む各操作の所要時間 | 常駐プロセス化や WMI 化の要否 |
+| V8 | 固定 VHDX の作成時間（サイズ別）と `Stop-IscsiVirtualDiskOperation` による中断 | 長時間操作の扱い、`vhdType: fixed` を提供するか |
+| V9 | CHAP シークレットの長さ制約 | M4 の設計 |
+| V10 | CI（GitHub Actions の Windows ランナー等）で iSCSI Target Server 役割を追加できるか | Agent 結合テストの自動化方法 |
+
+### 16.2 未決事項
+
+実装着手前に決めたいこと。
+
+| # | 項目 | 現状の仮置き |
+|---|---|---|
+| Q1 | CSI ドライバ名、コンテナイメージのレジストリ | ドライバ名 `winsrv-iscsi.csi.example.com`（仮称）。Go モジュールパスは `github.com/bear-san/csi-winsrv-iscsi` で**決定済み (2026-12-02)** |
+| Q2 | サポートする Windows Server のバージョン | 2019 / 2022 / 2025 |
+| Q3 | サポートするノード OS・ディストリビューション | Linux のみ（open-iscsi が動くもの） |
+| Q4 | ~~想定規模。サーバー 1 台あたり約 256 ボリュームという上限は許容できるか~~ | **決定済み (2026-12-02)**: 許容できる。「1 ボリューム = 1 ターゲット」で確定 |
+| Q5 | CHAP は v1 に必要か | 不要（ネットワーク分離を前提に M4 へ） |
+| Q6 | スナップショット／クローンの優先度 | M4 |
+| Q7 | 配布形式（kustomize のみか、Helm chart も必要か） | kustomize |
+
+## 17. 参考資料
+
+- [iSCSI Target Server scalability limits](https://learn.microsoft.com/en-us/windows-server/storage/iscsi/iscsi-target-server-limits)
+- [IscsiTarget PowerShell モジュール](https://learn.microsoft.com/en-us/powershell/module/iscsitarget/)
+- [Container Storage Interface 仕様](https://github.com/container-storage-interface/spec/blob/master/spec.md)
+- [Kubernetes CSI Developer Documentation](https://kubernetes-csi.github.io/docs/)
+- [kubernetes-csi/csi-driver-iscsi](https://github.com/kubernetes-csi/csi-driver-iscsi)
+- [kubernetes-csi/csi-lib-iscsi](https://github.com/kubernetes-csi/csi-lib-iscsi)
+- [kubernetes-csi/csi-test](https://github.com/kubernetes-csi/csi-test)
