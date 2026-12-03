@@ -22,9 +22,6 @@ import (
 )
 
 const (
-	// DefaultByPathDir is where udev links iSCSI LUNs by portal, target, and LUN.
-	DefaultByPathDir = "/dev/disk/by-path"
-
 	defaultDeviceTimeout = 30 * time.Second
 	defaultPollInterval  = 500 * time.Millisecond
 	mountDirPerm         = 0o750
@@ -57,8 +54,9 @@ type StageStore interface {
 type NodeConfig struct {
 	// NodeID is the initiator name of this node.
 	NodeID string
-	// ByPathDir defaults to [DefaultByPathDir].
-	ByPathDir string
+	// DevicePath returns where the LUN appears after a login. Defaults to its udev link under
+	// /dev/disk/by-path; tests replace it because those names are not valid file names everywhere.
+	DevicePath func(portal, target string, lun uint32) string
 	// DeviceTimeout bounds the wait for the LUN to appear after a login. Defaults to 30 seconds.
 	DeviceTimeout time.Duration
 	// PollInterval is how often the LUN is looked for. Defaults to 500 milliseconds.
@@ -80,8 +78,10 @@ var _ csi.NodeServer = (*Node)(nil)
 
 // NewNode returns a Node.
 func NewNode(cfg NodeConfig, initiator Initiator, mounter Mounter, store StageStore) *Node {
-	if cfg.ByPathDir == "" {
-		cfg.ByPathDir = DefaultByPathDir
+	if cfg.DevicePath == nil {
+		cfg.DevicePath = func(portal, target string, lun uint32) string {
+			return iscsi.DevicePath(iscsi.DefaultByPathDir, portal, target, lun)
+		}
 	}
 
 	if cfg.DeviceTimeout <= 0 {
@@ -157,7 +157,7 @@ func (n *Node) attach(ctx context.Context, info stage.Info) (string, error) {
 			continue
 		}
 
-		path := iscsi.DevicePath(n.cfg.ByPathDir, portal, info.TargetIQN, info.LUN)
+		path := n.cfg.DevicePath(portal, info.TargetIQN, info.LUN)
 
 		err = n.waitForDevice(ctx, path)
 		if err != nil {

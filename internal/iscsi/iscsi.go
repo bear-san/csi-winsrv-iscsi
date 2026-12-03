@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -123,12 +123,16 @@ func (c *Client) run(ctx context.Context, args []string, ignore ...int) error {
 	return err
 }
 
+// DefaultByPathDir is where udev links iSCSI LUNs by portal, target, and LUN.
+const DefaultByPathDir = "/dev/disk/by-path"
+
 // DevicePath returns the udev by-path link of a LUN, which stays stable unlike /dev/sdX.
+// It is a Linux path, so it is joined with slashes whatever the OS running the code.
 // V14: assumes IPv6 portals keep their brackets in the link name.
 func DevicePath(byPathDir, portal, target string, lun uint32) string {
 	name := "ip-" + portal + "-iscsi-" + target + "-lun-" + strconv.FormatUint(uint64(lun), 10)
 
-	return filepath.Join(byPathDir, name)
+	return path.Join(byPathDir, name)
 }
 
 // ErrNoInitiatorName is returned when the initiator name file has no InitiatorName line.

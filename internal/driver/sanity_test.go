@@ -20,7 +20,6 @@ import (
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/volume"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agentclient"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/driver"
-	"github.com/bear-san/csi-winsrv-iscsi/internal/iscsi"
 	initiatorfake "github.com/bear-san/csi-winsrv-iscsi/internal/iscsi/fake"
 	mounterfake "github.com/bear-san/csi-winsrv-iscsi/internal/mounter/fake"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/stage"
@@ -74,12 +73,14 @@ func startAgent(t *testing.T) agentv1.AgentServiceClient {
 	return agentv1.NewAgentServiceClient(conn)
 }
 
-func startDriver(t *testing.T, agent agentv1.AgentServiceClient, byPathDir string) string {
+func startDriver(t *testing.T, agent agentv1.AgentServiceClient, devDir string) string {
 	t.Helper()
+
+	devicePath := fakeDevicePath(devDir)
 
 	initiator := initiatorfake.New(func(s initiatorfake.Session) {
 		// Stands in for udev, which creates the by-path link once the LUN shows up.
-		err := os.WriteFile(iscsi.DevicePath(byPathDir, s.Portal, s.Target, 0), nil, 0o600)
+		err := os.WriteFile(devicePath(s.Portal, s.Target, 0), nil, 0o600)
 		if err != nil {
 			t.Errorf("create device: %v", err)
 		}
@@ -87,7 +88,7 @@ func startDriver(t *testing.T, agent agentv1.AgentServiceClient, byPathDir strin
 
 	agents := agentclient.NewSet(map[string]agentclient.Agent{sanityBackend: {Client: agent}})
 	node := driver.NewNode(
-		driver.NodeConfig{NodeID: sanityNodeID, ByPathDir: byPathDir},
+		driver.NodeConfig{NodeID: sanityNodeID, DevicePath: devicePath},
 		initiator,
 		mounterfake.New(),
 		stage.NewStore(filepath.Join(t.TempDir(), "stage")),
@@ -114,8 +115,7 @@ func startDriver(t *testing.T, agent agentv1.AgentServiceClient, byPathDir strin
 
 //nolint:paralleltest // Ginkgo runs one suite per process and must not share it with parallel tests.
 func TestSanity(t *testing.T) {
-	byPathDir := t.TempDir()
-	addr := startDriver(t, startAgent(t), byPathDir)
+	addr := startDriver(t, startAgent(t), t.TempDir())
 	dir := t.TempDir()
 
 	cfg := sanity.NewTestConfig()

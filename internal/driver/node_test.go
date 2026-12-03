@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,7 +15,6 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/bear-san/csi-winsrv-iscsi/internal/driver"
-	"github.com/bear-san/csi-winsrv-iscsi/internal/iscsi"
 	initiatorfake "github.com/bear-san/csi-winsrv-iscsi/internal/iscsi/fake"
 	mounterfake "github.com/bear-san/csi-winsrv-iscsi/internal/mounter/fake"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/stage"
@@ -25,14 +26,24 @@ const (
 	portal2   = "192.0.2.11:3260"
 )
 
+// fakeDevicePath places LUN devices in dir under names that are valid on every OS, unlike by-path names,
+// which contain colons.
+func fakeDevicePath(dir string) func(portal, target string, lun uint32) string {
+	r := strings.NewReplacer(":", "_", "[", "_", "]", "_")
+
+	return func(portal, target string, lun uint32) string {
+		return filepath.Join(dir, r.Replace(portal+"-"+target+"-"+strconv.FormatUint(uint64(lun), 10)))
+	}
+}
+
 type nodeEnv struct {
-	node      *driver.Node
-	initiator *initiatorfake.Initiator
-	mounter   *mounterfake.Mounter
-	store     *stage.Store
-	byPath    string
-	staging   string
-	target    string
+	node       *driver.Node
+	initiator  *initiatorfake.Initiator
+	mounter    *mounterfake.Mounter
+	store      *stage.Store
+	devicePath func(portal, target string, lun uint32) string
+	staging    string
+	target     string
 }
 
 // newNode returns a node whose fake initiator creates the by-path device on login, as udev would.
@@ -43,12 +54,14 @@ func newNode(t *testing.T, createDevice bool) *nodeEnv {
 	env := &nodeEnv{
 		mounter: mounterfake.New(),
 		store:   stage.NewStore(filepath.Join(dir, "stage")),
-		byPath:  filepath.Join(dir, "by-path"),
 		staging: filepath.Join(dir, "staging"),
 		target:  filepath.Join(dir, "pods", "target"),
 	}
 
-	err := os.Mkdir(env.byPath, 0o750)
+	devDir := filepath.Join(dir, "dev")
+	env.devicePath = fakeDevicePath(devDir)
+
+	err := os.Mkdir(devDir, 0o750)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +71,7 @@ func newNode(t *testing.T, createDevice bool) *nodeEnv {
 			return
 		}
 
-		writeErr := os.WriteFile(iscsi.DevicePath(env.byPath, s.Portal, s.Target, 0), nil, 0o600)
+		writeErr := os.WriteFile(env.devicePath(s.Portal, s.Target, 0), nil, 0o600)
 		if writeErr != nil {
 			t.Errorf("create device: %v", writeErr)
 		}
@@ -66,7 +79,7 @@ func newNode(t *testing.T, createDevice bool) *nodeEnv {
 	env.node = driver.NewNode(
 		driver.NodeConfig{
 			NodeID:        nodeA,
-			ByPathDir:     env.byPath,
+			DevicePath:    env.devicePath,
 			DeviceTimeout: time.Second,
 			PollInterval:  time.Millisecond,
 		},
@@ -115,7 +128,7 @@ func (e *nodeEnv) publishRequest(readOnly bool) *csi.NodePublishVolumeRequest {
 }
 
 func (e *nodeEnv) device(portal string) string {
-	path, err := filepath.EvalSymlinks(iscsi.DevicePath(e.byPath, portal, targetIQN, 0))
+	path, err := filepath.EvalSymlinks(e.devicePath(portal, targetIQN, 0))
 	if err != nil {
 		panic(err)
 	}
