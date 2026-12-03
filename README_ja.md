@@ -4,7 +4,7 @@
 
 **Windows Server の iSCSI Target Server** を Kubernetes のストレージとして使う CSI ドライバ。PersistentVolume がプロビジョニングされると、Windows Server 上に VHDX と専用の iSCSI ターゲットを作る。Pod が動くノードはそのターゲットにログインし、ボリュームをマウントする。
 
-> **ステータス: 開発中、未リリース。** Agent（マイルストーン M1）は実機の Windows Server で結合テストを通過している。Controller と Node Plugin（M2）は [csi-sanity](https://github.com/kubernetes-csi/csi-test) を通過しているが、実クラスタでの確認はまだ行っていない。
+> **ステータス: 開発中、未リリース。** Agent（マイルストーン M1）は実機の Windows Server で結合テストを通過している。Controller と Node Plugin（M2）は [csi-sanity](https://github.com/kubernetes-csi/csi-test) を通過し、実クラスタでも動作を確認済み（PVC の作成、Pod からのマウント、削除）。
 
 ## アーキテクチャ
 

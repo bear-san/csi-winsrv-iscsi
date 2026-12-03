@@ -4,7 +4,7 @@ English | [日本語](README_ja.md)
 
 A CSI driver that uses the **iSCSI Target Server of Windows Server** as storage for Kubernetes. When a PersistentVolume is provisioned, the driver creates a VHDX and a dedicated iSCSI target on Windows Server, and the node running the Pod logs in to the target and mounts the volume.
 
-> **Status: under development, not released yet.** The agent (milestone M1) has passed its integration test on a real Windows Server. The controller and the node plugin (M2) pass [csi-sanity](https://github.com/kubernetes-csi/csi-test) but have not been verified on a real cluster yet.
+> **Status: under development, not released yet.** The agent (milestone M1) has passed its integration test on a real Windows Server. The controller and the node plugin (M2) pass [csi-sanity](https://github.com/kubernetes-csi/csi-test) and have been verified on a real cluster (create a PVC, mount it in a Pod, delete it).
 
 ## Architecture
 
