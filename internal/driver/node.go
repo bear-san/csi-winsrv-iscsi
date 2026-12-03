@@ -18,6 +18,7 @@ import (
 
 	"github.com/bear-san/csi-winsrv-iscsi/internal/iscsi"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/keylock"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/mounter"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/stage"
 )
 
@@ -31,6 +32,7 @@ const (
 type Initiator interface {
 	Login(ctx context.Context, target, portal string) error
 	Logout(ctx context.Context, target, portal string) error
+	Rescan(ctx context.Context, target, portal string) error
 }
 
 // Mounter formats and mounts devices.
@@ -41,6 +43,10 @@ type Mounter interface {
 	Unmount(target string) error
 	CleanupMountPoint(target string) error
 	MountedDevice(path string) (string, error)
+	MountBlock(device, target string, readOnly bool) error
+	DeviceSize(ctx context.Context, path string) (int64, error)
+	ResizeFS(device, path string) error
+	FilesystemStats(path string) (mounter.Stats, error)
 }
 
 // StageStore persists the connection of staged volumes.
@@ -133,6 +139,11 @@ func (n *Node) NodeStageVolume(
 	device, err := n.attach(ctx, info)
 	if err != nil {
 		return nil, err
+	}
+
+	// A raw block volume is used through the device itself, so staging ends with the login.
+	if isBlock(req.GetVolumeCapability()) {
+		return &csi.NodeStageVolumeResponse{}, nil
 	}
 
 	err = n.mountStaging(device, req.GetStagingTargetPath(), req.GetVolumeCapability())
@@ -316,8 +327,14 @@ func (n *Node) NodePublishVolume(
 	}
 	defer release()
 
-	err = n.bindTarget(req.GetStagingTargetPath(), req.GetTargetPath(),
-		req.GetReadonly() || isReadOnly(req.GetVolumeCapability()))
+	readOnly := req.GetReadonly() || isReadOnly(req.GetVolumeCapability())
+
+	if isBlock(req.GetVolumeCapability()) {
+		err = n.publishBlock(req.GetVolumeId(), req.GetTargetPath(), readOnly)
+	} else {
+		err = n.bindTarget(req.GetStagingTargetPath(), req.GetTargetPath(), readOnly)
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -388,11 +405,20 @@ func (n *Node) NodeUnpublishVolume(
 func (n *Node) NodeGetCapabilities(
 	context.Context, *csi.NodeGetCapabilitiesRequest,
 ) (*csi.NodeGetCapabilitiesResponse, error) {
-	return &csi.NodeGetCapabilitiesResponse{Capabilities: []*csi.NodeServiceCapability{{
-		Type: &csi.NodeServiceCapability_Rpc{Rpc: &csi.NodeServiceCapability_RPC{
-			Type: csi.NodeServiceCapability_RPC_STAGE_UNSTAGE_VOLUME,
-		}},
-	}}}, nil
+	types := []csi.NodeServiceCapability_RPC_Type{
+		csi.NodeServiceCapability_RPC_STAGE_UNSTAGE_VOLUME,
+		csi.NodeServiceCapability_RPC_EXPAND_VOLUME,
+		csi.NodeServiceCapability_RPC_GET_VOLUME_STATS,
+	}
+
+	resp := &csi.NodeGetCapabilitiesResponse{}
+	for _, t := range types {
+		resp.Capabilities = append(resp.Capabilities, &csi.NodeServiceCapability{
+			Type: &csi.NodeServiceCapability_Rpc{Rpc: &csi.NodeServiceCapability_RPC{Type: t}},
+		})
+	}
+
+	return resp, nil
 }
 
 // NodeGetInfo implements [csi.NodeServer].

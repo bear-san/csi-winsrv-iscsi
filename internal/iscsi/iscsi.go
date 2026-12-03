@@ -75,7 +75,7 @@ func New(runner Runner) *Client {
 // Login ensures a node record for target through portal and a session on it.
 // The record is set to manual startup because kubelet stages the volume again after a reboot.
 func (c *Client) Login(ctx context.Context, target, portal string) error {
-	node := []string{"--mode", "node", "--targetname", target, "--portal", portal}
+	node := nodeArgs(target, portal)
 
 	// V13: assumes "-o new" on an existing record exits with 15, like a login to an existing session.
 	err := c.run(ctx, append(node, "--op", "new"), ExitSessionExists)
@@ -98,7 +98,7 @@ func (c *Client) Login(ctx context.Context, target, portal string) error {
 
 // Logout ends the session to target through portal and deletes its node record. Missing ones are ignored.
 func (c *Client) Logout(ctx context.Context, target, portal string) error {
-	node := []string{"--mode", "node", "--targetname", target, "--portal", portal}
+	node := nodeArgs(target, portal)
 
 	err := c.run(ctx, append(node, "--logout"), ExitNoObjectsFound)
 	if err != nil {
@@ -111,6 +111,22 @@ func (c *Client) Logout(ctx context.Context, target, portal string) error {
 	}
 
 	return nil
+}
+
+// Rescan makes the kernel re-read the LUNs of the session to target through portal, so that a grown
+// LUN reports its new size.
+func (c *Client) Rescan(ctx context.Context, target, portal string) error {
+	// V5: assumes a node-mode rescan updates the capacity of an existing disk without a new login.
+	err := c.run(ctx, append(nodeArgs(target, portal), "--rescan"))
+	if err != nil {
+		return fmt.Errorf("rescan: %w", err)
+	}
+
+	return nil
+}
+
+func nodeArgs(target, portal string) []string {
+	return []string{"--mode", "node", "--targetname", target, "--portal", portal}
 }
 
 func (c *Client) run(ctx context.Context, args []string, ignore ...int) error {

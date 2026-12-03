@@ -279,7 +279,7 @@ func TestNode_NodeStageVolume_Invalid(t *testing.T) {
 		"no portals":      func(r *csi.NodeStageVolumeRequest) { delete(r.GetPublishContext(), driver.PublishPortals) },
 		"hostname portal": func(r *csi.NodeStageVolumeRequest) { r.PublishContext[driver.PublishPortals] = "winsrv01:3260" },
 		"no LUN":          func(r *csi.NodeStageVolumeRequest) { delete(r.GetPublishContext(), driver.PublishLUN) },
-		"block":           func(r *csi.NodeStageVolumeRequest) { r.VolumeCapability.AccessType = &csi.VolumeCapability_Block{} },
+		"empty block":     func(r *csi.NodeStageVolumeRequest) { r.VolumeCapability.AccessType = &csi.VolumeCapability_Block{} },
 		"no access type":  func(r *csi.NodeStageVolumeRequest) { r.VolumeCapability.AccessType = nil },
 		"no publish ctx":  func(r *csi.NodeStageVolumeRequest) { r.PublishContext = nil },
 		"negative LUN":    func(r *csi.NodeStageVolumeRequest) { r.PublishContext[driver.PublishLUN] = "-1" },
@@ -572,12 +572,25 @@ func TestNode_Info(t *testing.T) {
 	}
 
 	caps, err := env.node.NodeGetCapabilities(t.Context(), &csi.NodeGetCapabilitiesRequest{})
-	if err != nil || len(caps.GetCapabilities()) != 1 ||
-		caps.GetCapabilities()[0].GetRpc().GetType() != csi.NodeServiceCapability_RPC_STAGE_UNSTAGE_VOLUME {
-		t.Errorf("NodeGetCapabilities() = %v, %v", caps, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	_, err = env.node.NodeExpandVolume(t.Context(), &csi.NodeExpandVolumeRequest{})
+	var got []csi.NodeServiceCapability_RPC_Type
+	for _, c := range caps.GetCapabilities() {
+		got = append(got, c.GetRpc().GetType())
+	}
+
+	want := []csi.NodeServiceCapability_RPC_Type{
+		csi.NodeServiceCapability_RPC_STAGE_UNSTAGE_VOLUME,
+		csi.NodeServiceCapability_RPC_EXPAND_VOLUME,
+		csi.NodeServiceCapability_RPC_GET_VOLUME_STATS,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("NodeGetCapabilities() mismatch (-want +got):\n%s", diff)
+	}
+
+	_, err = env.node.NodeGetVolumeHealth(t.Context(), &csi.NodeGetVolumeHealthRequest{})
 	wantCode(t, err, codes.Unimplemented)
 }
 

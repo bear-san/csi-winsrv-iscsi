@@ -122,3 +122,74 @@ func TestMounter_Errors(t *testing.T) {
 		}
 	}
 }
+
+func TestMounter_Block(t *testing.T) {
+	t.Parallel()
+
+	m := fake.New()
+	target := filepath.Join(t.TempDir(), "block")
+
+	if err := m.MountBlock("/dev/sdb", target, false); err == nil {
+		t.Error("MountBlock() onto a missing target succeeded")
+	}
+
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.MountBlock("/dev/sdb", target, true); err != nil {
+		t.Fatalf("MountBlock() error = %v", err)
+	}
+
+	if got := m.Mounts()[target]; got.Source != "/dev/sdb" || !got.ReadOnly {
+		t.Errorf("mount = %+v", got)
+	}
+
+	size, err := m.DeviceSize(t.Context(), target)
+	if err != nil || size != fake.DefaultDeviceSize {
+		t.Errorf("DeviceSize(unset) = %d, %v, want the default", size, err)
+	}
+
+	m.SetDeviceSize("/dev/sdb", 1<<30)
+
+	if size, err = m.DeviceSize(t.Context(), target); err != nil || size != 1<<30 {
+		t.Errorf("DeviceSize(bind mount) = %d, %v, want the size of its device", size, err)
+	}
+}
+
+func TestMounter_ResizeAndStats(t *testing.T) {
+	t.Parallel()
+
+	m := fake.New()
+	dir := mkdir(t, "staging")
+
+	if err := m.ResizeFS("/dev/sdb", dir); err != nil || m.Resized("/dev/sdb") != dir {
+		t.Errorf("ResizeFS() = %v, Resized() = %q", err, m.Resized("/dev/sdb"))
+	}
+
+	st, err := m.FilesystemStats(dir)
+	if err != nil || st != fake.DefaultStats() {
+		t.Errorf("FilesystemStats() = %+v, %v", st, err)
+	}
+
+	if _, err = m.FilesystemStats(filepath.Join(dir, "missing")); err == nil {
+		t.Error("FilesystemStats() of a missing path succeeded")
+	}
+
+	injected := errors.New("injected")
+	for _, op := range []fake.Op{fake.OpResizeFS, fake.OpFilesystemStats, fake.OpDeviceSize} {
+		m.SetError(op, injected)
+	}
+
+	if err = m.ResizeFS("/dev/sdb", dir); !errors.Is(err, injected) {
+		t.Errorf("ResizeFS() error = %v", err)
+	}
+
+	if _, err = m.FilesystemStats(dir); !errors.Is(err, injected) {
+		t.Errorf("FilesystemStats() error = %v", err)
+	}
+
+	if _, err = m.DeviceSize(t.Context(), "/dev/sdb"); !errors.Is(err, injected) {
+		t.Errorf("DeviceSize() error = %v", err)
+	}
+}

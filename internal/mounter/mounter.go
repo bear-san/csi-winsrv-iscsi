@@ -2,13 +2,26 @@
 package mounter
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
+	"strings"
 
 	mount "k8s.io/mount-utils"
 	utilexec "k8s.io/utils/exec"
 )
+
+// Stats is the usage of a mounted file system.
+type Stats struct {
+	TotalBytes     int64
+	AvailableBytes int64
+	UsedBytes      int64
+	TotalInodes    int64
+	FreeInodes     int64
+	UsedInodes     int64
+}
 
 // Mounter performs the mount operations of the node plugin.
 type Mounter struct {
@@ -93,4 +106,34 @@ func (m *Mounter) MountedDevice(path string) (string, error) {
 	}
 
 	return dev, nil
+}
+
+// MountBlock bind-mounts the block device at target, which must be an existing file.
+func (m *Mounter) MountBlock(device, target string, readOnly bool) error {
+	return m.BindMount(device, target, readOnly)
+}
+
+// DeviceSize returns the size of the block device at path in bytes.
+func (m *Mounter) DeviceSize(ctx context.Context, path string) (int64, error) {
+	out, err := m.m.Exec.CommandContext(ctx, "blockdev", "--getsize64", path).CombinedOutput()
+	if err != nil {
+		return 0, fmt.Errorf("blockdev %s: %w: %s", path, err, strings.TrimSpace(string(out)))
+	}
+
+	size, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse size of %s: %w", path, err)
+	}
+
+	return size, nil
+}
+
+// ResizeFS grows the file system on device, mounted at path, to fill the device.
+func (m *Mounter) ResizeFS(device, path string) error {
+	_, err := mount.NewResizeFs(m.m.Exec).Resize(device, path)
+	if err != nil {
+		return fmt.Errorf("resize file system on %s: %w", device, err)
+	}
+
+	return nil
 }

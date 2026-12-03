@@ -55,7 +55,7 @@ func validateCapability(c *csi.VolumeCapability) error {
 	}
 
 	if c.GetBlock() != nil {
-		return status.Error(codes.InvalidArgument, "raw block volumes are not supported")
+		return nil
 	}
 
 	if c.GetMount() == nil {
@@ -76,6 +76,10 @@ func fsTypeOf(c *csi.VolumeCapability) string {
 	}
 
 	return defaultFSType
+}
+
+func isBlock(c *csi.VolumeCapability) bool {
+	return c.GetBlock() != nil
 }
 
 func isReadOnly(c *csi.VolumeCapability) bool {
