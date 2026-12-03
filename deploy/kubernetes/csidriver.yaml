@@ -1,0 +1,11 @@
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  # Keep it in sync with --driver-name and the kubelet paths in node.yaml.
+  name: winsrv-iscsi.csi.in-forest.cloud
+spec:
+  attachRequired: true
+  podInfoOnMount: false
+  fsGroupPolicy: File
+  volumeLifecycleModes:
+    - Persistent

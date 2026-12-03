@@ -33,7 +33,10 @@ func NewServerConfig(files ServerFiles, allowedNames []string, logger *slog.Logg
 		return nil, errors.New("at least one allowed client name is required")
 	}
 
-	r := &reloader{files: files, logger: logger}
+	r := &reloader{
+		files:  pemFiles{cert: files.CertFile, key: files.KeyFile, ca: files.ClientCAFile},
+		logger: logger,
+	}
 
 	_, err := r.current(context.Background())
 	if err != nil {
@@ -54,20 +57,62 @@ func NewServerConfig(files ServerFiles, allowedNames []string, logger *slog.Logg
 				MinVersion:       tls.VersionTLS13,
 				Certificates:     []tls.Certificate{m.cert},
 				ClientAuth:       tls.RequireAndVerifyClientCert,
-				ClientCAs:        m.clientCAs,
+				ClientCAs:        m.cas,
 				VerifyConnection: verifyPeerName(allowed),
 			}, nil
 		},
 	}, nil
 }
 
+// ClientFiles are the PEM files of a client.
+type ClientFiles struct {
+	CertFile string
+	KeyFile  string
+	CAFile   string
+}
+
+// NewClientConfig returns a TLS 1.3 configuration that presents the client certificate and verifies
+// that the server certificate is issued by the CA for serverName.
+//
+// The client certificate is read again on every handshake. The CA is read once: unlike leaf
+// certificates, which cert-manager renews routinely, replacing the CA is a planned operation
+// that can include a restart.
+func NewClientConfig(files ClientFiles, serverName string, logger *slog.Logger) (*tls.Config, error) {
+	r := &reloader{files: pemFiles{cert: files.CertFile, key: files.KeyFile, ca: files.CAFile}, logger: logger}
+
+	m, err := r.current(context.Background())
+	if err != nil {
+		return nil, err
+	}
+
+	return &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		RootCAs:    m.cas,
+		ServerName: serverName,
+		GetClientCertificate: func(info *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			cur, loadErr := r.current(info.Context())
+			if loadErr != nil {
+				return nil, loadErr
+			}
+
+			return &cur.cert, nil
+		},
+	}, nil
+}
+
+type pemFiles struct {
+	cert string
+	key  string
+	ca   string
+}
+
 type material struct {
-	cert      tls.Certificate
-	clientCAs *x509.CertPool
+	cert tls.Certificate
+	cas  *x509.CertPool
 }
 
 type reloader struct {
-	files  ServerFiles
+	files  pemFiles
 	logger *slog.Logger
 
 	mu   sync.Mutex
@@ -95,23 +140,23 @@ func (r *reloader) current(ctx context.Context) (*material, error) {
 	return r.last, nil
 }
 
-func load(files ServerFiles) (*material, error) {
-	cert, err := tls.LoadX509KeyPair(files.CertFile, files.KeyFile)
+func load(files pemFiles) (*material, error) {
+	cert, err := tls.LoadX509KeyPair(files.cert, files.key)
 	if err != nil {
-		return nil, fmt.Errorf("load server certificate: %w", err)
+		return nil, fmt.Errorf("load certificate: %w", err)
 	}
 
-	caPEM, err := os.ReadFile(files.ClientCAFile)
+	caPEM, err := os.ReadFile(files.ca)
 	if err != nil {
-		return nil, fmt.Errorf("read client CA: %w", err)
+		return nil, fmt.Errorf("read CA: %w", err)
 	}
 
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(caPEM) {
-		return nil, fmt.Errorf("client CA %s contains no certificate", files.ClientCAFile)
+		return nil, fmt.Errorf("CA %s contains no certificate", files.ca)
 	}
 
-	return &material{cert: cert, clientCAs: pool}, nil
+	return &material{cert: cert, cas: pool}, nil
 }
 
 func verifyPeerName(allowed []string) func(tls.ConnectionState) error {

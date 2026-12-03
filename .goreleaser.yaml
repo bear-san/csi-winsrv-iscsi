@@ -1,0 +1,78 @@
+# Production builds. Run `make snapshot` to try it locally; tags matching v* are released by
+# .github/workflows/release.yml.
+version: 2
+
+project_name: csi-winsrv-iscsi
+
+builds:
+  - id: driver
+    main: ./cmd/csi-winsrv-iscsi
+    binary: csi-winsrv-iscsi
+    env:
+      # Static binaries run on distroless/static and do not depend on the node image's libc.
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    # The version is read from the module build info, which Go stamps from the git tag.
+    ldflags: [-s -w]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+  - id: agent
+    main: ./cmd/csi-winsrv-iscsi-agent
+    binary: csi-winsrv-iscsi-agent
+    env:
+      - CGO_ENABLED=0
+    goos: [windows]
+    goarch: [amd64]
+    flags: [-trimpath]
+    ldflags: [-s -w]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: driver
+    ids: [driver]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - none*
+
+  - id: agent
+    ids: [agent]
+    formats: [zip]
+    name_template: "{{ .ProjectName }}-agent_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - src: deploy/agent/agent.example.yaml
+        dst: agent.example.yaml
+
+checksum:
+  name_template: checksums.txt
+
+dockers_v2:
+  - id: controller
+    ids: [driver]
+    dockerfile: build/controller.Dockerfile
+    images: [ghcr.io/bear-san/csi-winsrv-iscsi]
+    tags: ["{{ .Tag }}"]
+    platforms: [linux/amd64, linux/arm64]
+    labels:
+      org.opencontainers.image.source: https://github.com/bear-san/csi-winsrv-iscsi
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+
+  - id: node
+    ids: [driver]
+    dockerfile: build/node.Dockerfile
+    images: [ghcr.io/bear-san/csi-winsrv-iscsi-node]
+    tags: ["{{ .Tag }}"]
+    platforms: [linux/amd64, linux/arm64]
+    labels:
+      org.opencontainers.image.source: https://github.com/bear-san/csi-winsrv-iscsi
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+changelog:
+  use: github-native

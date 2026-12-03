@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: csi-winsrv-iscsi
+resources:
+  - namespace.yaml
+  - csidriver.yaml
+  - rbac-controller.yaml
+  - controller.yaml
+  - node.yaml
+# The controller expects two Secrets in the namespace, which are not generated here:
+#   csi-winsrv-iscsi-controller-config  key controller.yaml (see controller-config.example.yaml)
+#   csi-winsrv-iscsi-controller-tls     keys ca.crt, tls.crt, tls.key (a cert-manager Certificate works)
