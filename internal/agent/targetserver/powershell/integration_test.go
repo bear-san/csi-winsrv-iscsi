@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"golang.org/x/sys/windows"
 
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver/powershell"
@@ -29,6 +30,12 @@ func TestIntegration_Lifecycle(t *testing.T) {
 	dir := os.Getenv("CSI_WINSRV_ISCSI_TEST_DIR")
 	if dir == "" {
 		t.Skip("CSI_WINSRV_ISCSI_TEST_DIR is not set")
+	}
+
+	// The target server creates files as SYSTEM, so a non-elevated shell can create a volume
+	// but cannot delete its VHDX; the agent itself runs as LocalSystem.
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Fatal("run the integration test from an elevated (administrator) shell")
 	}
 
 	c, err := powershell.New(powershell.ExecRunner{}, slog.New(slog.NewTextHandler(os.Stderr, nil)))
