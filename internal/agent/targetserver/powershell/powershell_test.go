@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -505,4 +506,33 @@ func TestClient_GetFreeSpace(t *testing.T) {
 	}
 
 	assertCall(t, r, "AvailableFreeSpace", map[string]any{"path": diskPath})
+}
+
+func TestClient_Observer(t *testing.T) {
+	t.Parallel()
+
+	type observed struct {
+		op  string
+		err error
+	}
+
+	var got []observed
+
+	r := &fakeRunner{stdout: output(t, map[string]any{"ok": false, "code": "NotFound", "message": "absent"})}
+
+	c, err := powershell.New(r, slog.New(slog.DiscardHandler), powershell.WithObserver(
+		func(op string, _ time.Duration, err error) { got = append(got, observed{op: op, err: err}) },
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = c.GetTarget(t.Context(), targetName)
+	if !errors.Is(err, targetserver.ErrNotFound) {
+		t.Fatalf("GetTarget() error = %v, want ErrNotFound", err)
+	}
+
+	if len(got) != 1 || got[0].op != "get-target" || !errors.Is(got[0].err, targetserver.ErrNotFound) {
+		t.Errorf("observed %+v, want one get-target failing with ErrNotFound", got)
+	}
 }

@@ -38,3 +38,9 @@ log:
   # Required when running as a service, where stderr is discarded.
   file: 'C:\ProgramData\csi-winsrv-iscsi\agent.log'
   level: info
+
+metrics:
+  # Plain HTTP Prometheus endpoint (/metrics). Disabled when omitted; allow only Prometheus through the firewall.
+  # listen: "0.0.0.0:9820"
+  # How often volume counts and pool free space are read from the iSCSI Target Server.
+  refreshInterval: 1m

@@ -17,10 +17,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
 	agentv1 "github.com/bear-san/csi-winsrv-iscsi/api/agent/v1"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/agentmetrics"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/config"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/server"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
@@ -28,6 +31,7 @@ import (
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver/powershell"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/volume"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/winsvc"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/metrics"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/mtls"
 )
 
@@ -83,6 +87,11 @@ type Options struct {
 	Listener net.Listener
 	// PrepareDirectories creates pool directories, which only makes sense on the Windows host itself.
 	PrepareDirectories bool
+	// Registry records gRPC metrics when set. With MetricsListener, it is served there, and Metrics,
+	// when set, is refreshed periodically.
+	Registry        *prometheus.Registry
+	Metrics         *agentmetrics.Metrics
+	MetricsListener net.Listener
 }
 
 // ServeListener serves the agent API on opts.Listener until ctx is canceled.
@@ -127,13 +136,40 @@ func ServeListener(ctx context.Context, opts Options) error {
 		MaxConcurrentOperations: cfg.Limits.MaxConcurrentOperations,
 		OperationTimeout:        cfg.Limits.OperationTimeout,
 	})
-	g := grpc.NewServer(
-		grpc.Creds(credentials.NewTLS(tlsCfg)),
-		grpc.ChainUnaryInterceptor(server.UnaryInterceptor(opts.Logger)),
-	)
+	g := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsCfg)), grpc.ChainUnaryInterceptor(interceptors(opts)...))
 	agentv1.RegisterAgentServiceServer(g, srv)
 
-	return serve(ctx, opts, g, srv, portals)
+	// If any of the servers fails, the others are stopped too.
+	eg, egCtx := errgroup.WithContext(ctx)
+	eg.Go(func() error { return serve(egCtx, opts, g, srv, portals) })
+
+	if opts.MetricsListener != nil && opts.Registry != nil {
+		eg.Go(func() error { return metrics.Serve(egCtx, opts.MetricsListener, opts.Registry) })
+
+		if opts.Metrics != nil {
+			eg.Go(func() error {
+				return opts.Metrics.Run(egCtx, manager, cfg.Metrics.RefreshInterval, opts.Logger)
+			})
+		}
+	}
+
+	err = eg.Wait()
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+
+	return nil
+}
+
+func interceptors(opts Options) []grpc.UnaryServerInterceptor {
+	var list []grpc.UnaryServerInterceptor
+
+	if opts.Registry != nil {
+		// Outermost, so that requests rejected or recovered by the other interceptor are counted too.
+		list = append(list, metrics.NewGRPC(opts.Registry, "agent").UnaryInterceptor())
+	}
+
+	return append(list, server.UnaryInterceptor(opts.Logger))
 }
 
 func serve(ctx context.Context, opts Options, g *grpc.Server, srv *server.Server, portals []string) error {
@@ -301,35 +337,53 @@ func runCommand(ctx context.Context, args []string, stderr io.Writer) error {
 }
 
 func serveConfig(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
-	client, err := newClient(cfg, logger)
+	opts := Options{
+		Config:             cfg,
+		Logger:             logger,
+		PrepareDirectories: cfg.Backend == config.BackendPowerShell,
+	}
+
+	var (
+		lc        net.ListenConfig
+		psOptions []powershell.Option
+	)
+
+	if cfg.Metrics.Listen != "" {
+		opts.Registry = metrics.NewRegistry()
+		opts.Metrics = agentmetrics.New(opts.Registry)
+		psOptions = append(psOptions, powershell.WithObserver(opts.Metrics.ObservePowerShell))
+	}
+
+	client, err := newClient(cfg, logger, psOptions...)
 	if err != nil {
 		return err
 	}
 
-	var lc net.ListenConfig
+	opts.Client = client
 
-	lis, err := lc.Listen(ctx, "tcp", cfg.Listen)
+	opts.Listener, err = lc.Listen(ctx, "tcp", cfg.Listen)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
 
-	return ServeListener(ctx, Options{
-		Config:             cfg,
-		Logger:             logger,
-		Client:             client,
-		Listener:           lis,
-		PrepareDirectories: cfg.Backend == config.BackendPowerShell,
-	})
+	if cfg.Metrics.Listen != "" {
+		opts.MetricsListener, err = lc.Listen(ctx, "tcp", cfg.Metrics.Listen)
+		if err != nil {
+			return errors.Join(fmt.Errorf("listen for metrics: %w", err), opts.Listener.Close())
+		}
+	}
+
+	return ServeListener(ctx, opts)
 }
 
-func newClient(cfg *config.Config, logger *slog.Logger) (targetserver.Client, error) {
+func newClient(cfg *config.Config, logger *slog.Logger, opts ...powershell.Option) (targetserver.Client, error) {
 	if cfg.Backend == config.BackendFake {
 		logger.Warn("using the in-memory fake backend; nothing is provisioned on the iSCSI Target Server")
 
 		return fake.New(), nil
 	}
 
-	client, err := powershell.New(powershell.ExecRunner{}, logger)
+	client, err := powershell.New(powershell.ExecRunner{}, logger, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("create PowerShell client: %w", err)
 	}

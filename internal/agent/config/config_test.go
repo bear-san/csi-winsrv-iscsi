@@ -47,7 +47,8 @@ func TestParse_Defaults(t *testing.T) {
 			MaxConcurrentOperations: 4,
 			OperationTimeout:        30 * time.Minute,
 		},
-		Log: config.Log{Level: "info"},
+		Log:     config.Log{Level: "info"},
+		Metrics: config.Metrics{RefreshInterval: time.Minute},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("Parse() mismatch (-want +got):\n%s", diff)
@@ -69,6 +70,9 @@ limits:
 log:
   file: 'C:\ProgramData\csi-winsrv-iscsi\agent.log'
   level: debug
+metrics:
+  listen: "0.0.0.0:9820"
+  refreshInterval: 5m
 `
 
 	got, err := config.Parse([]byte(data))
@@ -79,7 +83,8 @@ log:
 	if got.Listen != "192.0.2.10:10443" || got.Backend != config.BackendFake ||
 		len(got.ISCSI.Portals) != 2 || got.Limits.MaxVolumeSizeBytes != 1<<30 ||
 		got.Limits.MaxConcurrentOperations != 2 || got.Limits.OperationTimeout != 5*time.Minute ||
-		got.Log.Level != "debug" || got.Log.File == "" {
+		got.Log.Level != "debug" || got.Log.File == "" ||
+		got.Metrics.Listen != "0.0.0.0:9820" || got.Metrics.RefreshInterval != 5*time.Minute {
 		t.Errorf("Parse() = %+v", got)
 	}
 }
@@ -103,6 +108,8 @@ pools: [{name: default, path: 'D:\csi'}]
 		"no allowed names": strings.Replace(minimal, "allowedClientNames: [csi-winsrv-iscsi-controller]", "", 1),
 		"no pools":         strings.Split(minimal, "pools:")[0],
 		"negative limit":   minimal + "limits:\n  maxConcurrentOperations: -1\n",
+		"bad metrics":      minimal + "metrics:\n  listen: nonsense\n",
+		"negative refresh": minimal + "metrics:\n  refreshInterval: -1m\n",
 	}
 
 	for name, data := range tests {

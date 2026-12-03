@@ -3,8 +3,10 @@ package csiapp_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/bear-san/csi-winsrv-iscsi/internal/csiapp"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/driver"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/metrics"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/testutil/testpki"
 )
 
@@ -110,6 +113,17 @@ func writeControllerConfig(t *testing.T, dir string) string {
 	return path
 }
 
+func TestMain_Controller_BadMetricsAddress(t *testing.T) {
+	t.Parallel()
+
+	config := writeControllerConfig(t, t.TempDir())
+
+	code, out := run(t.Context(), t, "controller", "--config", config, "--metrics-address", "256.0.0.1:x")
+	if code != exitError {
+		t.Errorf("Main() = %d, want %d\n%s", code, exitError, out)
+	}
+}
+
 func TestMain_Controller_BadEndpoint(t *testing.T) {
 	t.Parallel()
 
@@ -169,7 +183,8 @@ func TestMain_Controller(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info := serveCommand(t, "controller", "--config", config, "--driver-name", "test.csi.example.com")
+	info := serveCommand(t, "controller", "--config", config, "--driver-name", "test.csi.example.com",
+		"--metrics-address", "127.0.0.1:0")
 	if info.GetName() != "test.csi.example.com" {
 		t.Errorf("GetPluginInfo() = %v", info)
 	}
@@ -250,4 +265,81 @@ func TestServeListener(t *testing.T) {
 	if err = <-done; err != nil {
 		t.Errorf("ServeListener() error = %v", err)
 	}
+}
+
+func TestServeListener_Metrics(t *testing.T) {
+	t.Parallel()
+
+	var lc net.ListenConfig
+
+	lis, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	metricsLis, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+
+	go func() {
+		done <- csiapp.ServeListener(ctx, lis, csiapp.ServeOptions{
+			Logger:          slog.New(slog.DiscardHandler),
+			Identity:        driver.NewIdentity("test.csi.example.com", "v0", false),
+			MetricsListener: metricsLis,
+			Registry:        metrics.NewRegistry(),
+		})
+	}()
+
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = conn.Close() }()
+
+	_, err = csi.NewIdentityClient(conn).Probe(t.Context(), &csi.ProbeRequest{}, grpc.WaitForReady(true))
+	if err != nil {
+		t.Fatalf("Probe() error = %v", err)
+	}
+
+	body := scrape(t, "http://"+metricsLis.Addr().String()+metrics.Path)
+	if !strings.Contains(
+		body,
+		`csi_winsrv_iscsi_node_grpc_requests_total{code="OK",method="/csi.v1.Identity/Probe"} 1`,
+	) {
+		t.Errorf("metrics do not count the Probe call:\n%s", body)
+	}
+
+	cancel()
+
+	if err = <-done; err != nil {
+		t.Errorf("ServeListener() error = %v", err)
+	}
+}
+
+func scrape(t *testing.T, url string) string {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s error = %v", url, err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(body)
 }

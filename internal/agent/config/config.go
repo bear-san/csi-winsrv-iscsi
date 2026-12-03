@@ -27,6 +27,8 @@ const (
 	// defaultOperationTimeout leaves room for zero-filling a large fixed VHDX.
 	defaultOperationTimeout = 30 * time.Minute
 	defaultLogLevel         = "info"
+	// defaultRefreshInterval keeps the PowerShell load of the inventory metrics low.
+	defaultRefreshInterval = time.Minute
 )
 
 // ErrInvalid is returned for configuration that cannot be used.
@@ -34,13 +36,22 @@ var ErrInvalid = errors.New("invalid configuration")
 
 // Config is the agent configuration.
 type Config struct {
-	Listen  string `yaml:"listen"`
-	Backend string `yaml:"backend"`
-	TLS     TLS    `yaml:"tls"`
-	ISCSI   ISCSI  `yaml:"iscsi"`
-	Pools   []Pool `yaml:"pools"`
-	Limits  Limits `yaml:"limits"`
-	Log     Log    `yaml:"log"`
+	Listen  string  `yaml:"listen"`
+	Backend string  `yaml:"backend"`
+	TLS     TLS     `yaml:"tls"`
+	ISCSI   ISCSI   `yaml:"iscsi"`
+	Pools   []Pool  `yaml:"pools"`
+	Limits  Limits  `yaml:"limits"`
+	Log     Log     `yaml:"log"`
+	Metrics Metrics `yaml:"metrics"`
+}
+
+// Metrics configures the Prometheus endpoint.
+type Metrics struct {
+	// Listen is the "host:port" to serve plain HTTP metrics on. Metrics are disabled when empty.
+	Listen string `yaml:"listen"`
+	// RefreshInterval is how often the volume and pool metrics are read from the target server.
+	RefreshInterval time.Duration `yaml:"refreshInterval"`
 }
 
 // TLS configures mutual TLS. Plaintext is deliberately not supported.
@@ -135,6 +146,10 @@ func (c *Config) applyDefaults() {
 	if c.Log.Level == "" {
 		c.Log.Level = defaultLogLevel
 	}
+
+	if c.Metrics.RefreshInterval == 0 {
+		c.Metrics.RefreshInterval = defaultRefreshInterval
+	}
 }
 
 func (c *Config) validate() error {
@@ -172,6 +187,16 @@ func (c *Config) validate() error {
 
 	if c.Limits.MaxVolumeSizeBytes < 0 || c.Limits.MaxConcurrentOperations < 0 || c.Limits.OperationTimeout < 0 {
 		errs = append(errs, errors.New("limits must not be negative"))
+	}
+
+	if c.Metrics.Listen != "" {
+		if _, _, err := net.SplitHostPort(c.Metrics.Listen); err != nil {
+			errs = append(errs, fmt.Errorf("metrics.listen: %w", err))
+		}
+	}
+
+	if c.Metrics.RefreshInterval < 0 {
+		errs = append(errs, errors.New("metrics.refreshInterval must not be negative"))
 	}
 
 	if err := errors.Join(errs...); err != nil {
