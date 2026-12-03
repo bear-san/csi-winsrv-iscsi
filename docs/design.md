@@ -294,22 +294,20 @@ sequenceDiagram
 
 ### 7.1 API
 
-gRPC で提供する。CSI 自体が gRPC であり Go の依存を増やさずに済むこと、型付きのスキーマとエラーコードが得られることが理由。
+gRPC で提供する。CSI 自体が gRPC であり Go の依存を増やさずに済むこと、型付きのスキーマとエラーコードが得られることが理由。定義の正本は [api/agent/v1/agent.proto](../api/agent/v1/agent.proto)（`buf lint` の STANDARD ルールに従い、レスポンスは RPC ごとの専用メッセージで包む）。
 
 ```proto
 syntax = "proto3";
 package csiwinsrviscsi.agent.v1;
 
-service Agent {
-  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);          // バージョン、プール一覧、ポータル
-  rpc CreateVolume(CreateVolumeRequest) returns (Volume);
-  rpc GetVolume(GetVolumeRequest) returns (Volume);
-  rpc ListVolumes(ListVolumesRequest) returns (ListVolumesResponse);
+service AgentService {
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);                     // バージョン、プール一覧、ポータル
+  rpc CreateVolume(CreateVolumeRequest) returns (CreateVolumeResponse);
+  rpc GetVolume(GetVolumeRequest) returns (GetVolumeResponse);
   rpc DeleteVolume(DeleteVolumeRequest) returns (DeleteVolumeResponse);
-  rpc ExpandVolume(ExpandVolumeRequest) returns (Volume);
-  rpc AllowInitiator(AllowInitiatorRequest) returns (Volume);     // exclusive 指定で他 IQN があれば拒否
-  rpc DenyInitiator(DenyInitiatorRequest) returns (Volume);
-  rpc GetCapacity(GetCapacityRequest) returns (GetCapacityResponse);
+  rpc AllowInitiator(AllowInitiatorRequest) returns (AllowInitiatorResponse); // exclusive 指定で他 IQN があれば拒否
+  rpc DenyInitiator(DenyInitiatorRequest) returns (DenyInitiatorResponse);
+  // M3 で追加: ExpandVolume, ListVolumes, GetCapacity
 }
 
 message Volume {
@@ -322,35 +320,41 @@ message Volume {
   repeated string portals = 7;          // "host:port"
   uint32 lun = 8;
   repeated string initiator_iqns = 9;   // 許可済みイニシエータ
-  uint32 active_sessions = 10;
+  bool connected = 10;                  // いずれかのイニシエータがセッションを張っているか
 }
 ```
+
+`connected` は当初セッション数としていたが、`Get-IscsiServerTarget` の `Status`（Connected / NotConnected）から確実に得られるのは有無だけのため真偽値にした。
 
 エラーコードの規約:
 
 | 状況 | gRPC コード |
 |---|---|
-| 名前・サイズ・プールが不正 | `INVALID_ARGUMENT` |
-| 対象が存在しない (`Get` / `Expand` / `Allow`) | `NOT_FOUND` |
-| 同名で非互換なリソースが存在、または管理対象外のリソースと名前が衝突 | `ALREADY_EXISTS` |
-| 別のイニシエータが許可済み (exclusive)、セッションが残ったままの削除 | `FAILED_PRECONDITION` |
+| 名前・プール・IQN が不正 | `INVALID_ARGUMENT` |
+| 容量が上限 (`limits.maxVolumeSizeBytes`) を超える | `OUT_OF_RANGE` |
+| 対象が存在しない、または作成途中 (`Get` / `Allow`) | `NOT_FOUND` |
+| 同名で非互換なリソースが存在、または管理対象外のリソースと名前が衝突（`Create`） | `ALREADY_EXISTS` |
+| 別のイニシエータが許可済み (exclusive)、セッションが残ったままの削除、管理対象外のリソースへの操作 | `FAILED_PRECONDITION` |
 | 同じボリュームへの操作が進行中 | `ABORTED` |
-| プールの空き容量不足 | `RESOURCE_EXHAUSTED` |
+| 呼び出し側のキャンセル・タイムアウト | `CANCELLED` / `DEADLINE_EXCEEDED` |
+| その他（cmdlet の失敗など） | `INTERNAL` |
+
+プールの空き容量不足 (`RESOURCE_EXHAUSTED`) は、cmdlet のエラーメッセージを解析しない方針のため M1 では判別せず `INTERNAL` になる。
 
 `DeleteVolume` と `DenyInitiator` は対象が存在しなくても成功を返す。
 
 ### 7.2 iSCSI Target Server の操作方法
 
-**Windows PowerShell 5.1 (`powershell.exe`) を子プロセスとして起動し、`IscsiTarget` モジュールの cmdlet を実行する。** 操作は `targetserver.Backend` インターフェースの背後に隠し、次の 2 実装を用意する。
+**Windows PowerShell 5.1 (`powershell.exe`) を子プロセスとして起動し、`IscsiTarget` モジュールの cmdlet を実行する。** 操作は `targetserver.Client` インターフェース（仮想ディスク・ターゲット・マッピング単位のプリミティブ操作）の背後に隠し、次の 2 実装を用意する。ensure 方式の組み立て（[§7.3](#73-各操作の手順)）はプリミティブの上の `volume` パッケージが担うので、両実装で共通になり fake でテストできる。
 
 - `powershell`: 本番用の実装
 - `fake`: インメモリ実装。macOS / Linux 上での開発、単体テスト、csi-sanity で使う
 
 実装方針:
 
-- スクリプト本体は `go:embed` で埋め込んだ**固定文字列**とし、`-EncodedCommand` で渡す。**リクエスト由来の値をスクリプト文字列に連結しない**。パラメータは JSON にして標準入力から渡し、スクリプト側で `ConvertFrom-Json` する（インジェクション対策）。
-- 結果は `ConvertTo-Json -Compress` で標準出力に返し、Go 側で構造体にデコードする。
-- **エラーメッセージの文字列解析はしない**。Windows の表示言語によってメッセージが変わるため、「存在しない」「既に存在する」の判定は、操作の前に `Get-*` で状態を確認することで行う。
+- スクリプト本体は `go:embed` で埋め込んだ**固定文字列**（共通の `prelude.ps1` + 操作ごとの `.ps1`）とし、`-EncodedCommand` で渡す。**リクエスト由来の値をスクリプト文字列に連結しない**。パラメータは JSON を Base64 にして標準入力から渡し、スクリプト側でデコードして `ConvertFrom-Json` する（インジェクション対策。Base64 にするのはコンソールのコードページの影響を受けないため）。
+- 結果は `{ok, code, message, result}` の JSON を Base64 にし、目印 (`##CSI-WINSRV-ISCSI-RESULT##`) 付きの 1 行で標準出力に返す。モジュールが出す警告などの余計な出力と区別するため。
+- **エラーメッセージの文字列解析はしない**。Windows の表示言語によってメッセージが変わるため、「存在しない」「既に存在する」の判定は、スクリプト内で操作の前に一覧を取得して確認し、`NotFound` / `AlreadyExists` などのコードとして返す。
 - PowerShell の起動コスト（1 回あたり数百 ms〜1 秒程度の見込み、要検証）はプロビジョニング操作としては許容範囲と考える。問題になれば、常駐 PowerShell プロセスの再利用や WMI 直接呼び出しへ、インターフェースを変えずに差し替える。
 
 ### 7.3 各操作の手順
@@ -361,13 +365,13 @@ message Volume {
 
 1. プール名からディレクトリを解決し、`<poolDir>\<volumeName>.vhdx` を組み立てる（パスがプール配下に収まることを検証）
 2. 仮想ディスクを ensure: なければ `New-IscsiVirtualDisk`、`Description` に管理メタデータを設定
-3. ターゲットを ensure: なければ `New-IscsiServerTarget`（InitiatorIds なし = 誰も接続不可）、`Description` を設定
+3. ターゲットを ensure: なければ `New-IscsiServerTarget`（InitiatorIds なし = 誰も接続不可）、`Description` を設定。`New-IscsiServerTarget` は `Description` を受け取らないため `Set-IscsiServerTarget` を続けて呼び、失敗したら作ったターゲットを消す（説明のないターゲットは管理対象外に見え、以後同名で作成できなくなるため）。ただし 2 つの cmdlet の間でプロセスが強制終了された場合は残りうるので、その際は手動削除が必要
 4. マッピングを ensure: `Add-IscsiVirtualDiskTargetMapping -Lun 0`
 5. 現在の状態を読み取って `Volume` を返す
 
 **DeleteVolume**（作成の逆順）
 
-1. 管理メタデータを確認（管理対象外なら何もせずエラー）。アクティブなセッションがあれば `FAILED_PRECONDITION`
+1. 管理メタデータを確認（管理対象外なら何もせずエラー）。アクティブなセッションがあれば `FAILED_PRECONDITION`。同名ターゲットが別プールの VHDX をマップしている場合は別ボリュームのものとみなして触らない
 2. マッピング削除 → ターゲット削除 → `Remove-IscsiVirtualDisk`
 3. **VHDX ファイルを削除**（cmdlet はファイルを消さないため）。パスは `volume_id` から導出できるので、2 と 3 の間で失敗してもリトライで削除できる
 
@@ -383,12 +387,13 @@ message Volume {
 
 - ボリューム名をキーとする排他ロックを持ち、同一ボリュームへの操作が進行中なら `ABORTED` を即座に返す。
 - **cmdlet の実行はリクエストのコンテキストから切り離す**。固定 VHDX の作成はゼロクリアのため長時間かかりうる。呼び出し側がタイムアウトしても Agent は処理を継続し、その間のリトライには `ABORTED` を返し、完了後のリトライには作成済みのボリュームを返す。external-provisioner のリトライ動作とそのまま噛み合う。
-- 異なるボリュームへの操作は並行実行する（同時実行数の上限を設定可能にする）。
+- 異なるボリュームへの操作は並行実行する（同時実行数の上限は `limits.maxConcurrentOperations`）。1 操作あたりの上限時間は `limits.operationTimeout`（既定 30 分）。
+- 停止時は gRPC の受付を止めたうえで実行中の操作の完了を待ち、待ちきれない場合（30 秒）は取り消す。
 
 ### 7.5 Windows サービスとしての実装
 
 - `golang.org/x/sys/windows/svc` で Windows サービスとして動作する。サブコマンド `install` / `uninstall` / `run` を持つ単一バイナリ `csi-winsrv-iscsi-agent.exe`。
-- 実行アカウントは `LocalSystem`（iSCSI Target Server の管理に管理者権限が必要なため）。
+- 実行アカウントは `LocalSystem`（iSCSI Target Server の管理に管理者権限が必要なため）。`install` は自動起動と、異常終了時の自動再起動（10 秒間隔）を設定する。
 - ログは構造化ログ (`log/slog`) をファイルへ出力し、サービスの開始・停止・致命的エラーは Windows イベントログにも記録する。
 - 前提: `Install-WindowsFeature FS-iSCSITarget-Server` が済んでいること。起動時に確認し、未導入なら明確なエラーで終了する。
 
@@ -409,7 +414,13 @@ pools:
 limits:
   maxVolumeSizeBytes: 1099511627776   # 1 TiB
   maxConcurrentOperations: 4
+  operationTimeout: 30m
+log:
+  file: 'C:\ProgramData\csi-winsrv-iscsi\agent.log'   # サービス実行時は標準エラーが失われるため
+  level: info
 ```
+
+全項目と既定値は [deploy/agent/agent.example.yaml](../deploy/agent/agent.example.yaml) を参照。未知のキーはエラーにする（綴り間違いが既定値に化けるのを防ぐため）。プールのディレクトリは Agent 専用とし、起動時に作成する。
 
 ## 8. セキュリティ
 
@@ -475,16 +486,21 @@ internal/
   agentclient/               # Controller から Agent を呼ぶクライアント（backend 管理、mTLS）と、その fake
   agent/
     server/                  # gRPC サーバー、ロック、長時間操作の管理
-    targetserver/            # Backend インターフェース
+    targetserver/            # Client インターフェース（プリミティブ操作）
       powershell/            #   本番実装（.ps1 を go:embed）
       fake/                  #   インメモリ実装
+    volume/                  # ensure 方式のボリューム操作（プリミティブの組み立て）
+    config/                  # 設定ファイルの読み込みと検証
+    app/                     # 配線とコマンドライン
     winsvc/                  # Windows サービス連携（build tag: windows）
   iscsi/                     # iscsiadm ラッパー
+  mtls/                      # 証明書を再読み込みする mTLS 設定
   volumeid/                  # volume_id / volumeName の生成と解析
 deploy/                      # kustomize マニフェスト
 docs/
   design.md                  # 本ドキュメント
 .golangci.yml                # golden config ベースの lint / フォーマット設定
+Makefile                     # generate / fmt / lint / test / build
 ```
 
 - Go モジュールパスは `github.com/bear-san/csi-winsrv-iscsi`。
@@ -523,7 +539,7 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 | | 内容 | 完了条件 |
 |---|---|---|
 | **M0** | 実機検証（[§16.1](#161-要実機検証事項)）と未決事項の確定 | 設計の前提が確認され、本ドキュメントが更新されている |
-| **M1** | Agent: proto 定義、`fake` / `powershell` バックエンド、Create / Delete / Get / Allow / Deny、mTLS、Windows サービス化 | Windows Server 上で結合テストが通る |
+| **M1** | Agent: proto 定義、`fake` / `powershell` バックエンド、Create / Delete / Get / Allow / Deny、mTLS、Windows サービス化 | Windows Server 上で結合テストが通る（実装済み。実機での結合テストは未実施） |
 | **M2** | Controller と Node Plugin の基本機能、マニフェスト | PVC 作成 → Pod からマウント → 削除が通り、csi-sanity が通る |
 | **M3** | ボリューム拡張、raw ブロック、`GetCapacity`、メトリクス、孤児検出 | 外部ストレージ E2E の該当スイートが通る |
 | **M4** | CHAP、スナップショット／クローン、マルチパス（優先度は要相談） | — |
@@ -558,6 +574,17 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 | V8 | 固定 VHDX の作成時間（サイズ別）と `Stop-IscsiVirtualDiskOperation` による中断 | 長時間操作の扱い、`vhdType: fixed` を提供するか |
 | V9 | CHAP シークレットの長さ制約 | M4 の設計 |
 | V10 | CI（GitHub Actions の Windows ランナー等）で iSCSI Target Server 役割を追加できるか | Agent 結合テストの自動化方法 |
+| V11 | cmdlet が返すオブジェクトのプロパティ名と型（`DiskType`、`Status`、`InitiatorIds` の `Method` / `Value`、`LunMappings`、`Portals` の `IPEndpoint` など） | `prelude.ps1` / `get-portals.ps1` の変換処理 |
+| V12 | `-EncodedCommand` 実行時に標準入力からパラメータを読めるか（`[Console]::In.ReadToEnd()`） | PowerShell バックエンドのパラメータ受け渡し |
+
+実機での確認結果（2026-12-03、1 台で結合テストを実行）:
+
+- V1: 置き換えである（2 回目の設定で 1 回目の IQN が残らない）。
+- V11: `InitiatorIds` の `Method` は列挙型名の `Iqn` で返る。Agent は大文字小文字を区別せずに比較する。
+- V12: 読める。
+- VHDX は iSCSI Target サービスが SYSTEM 所有で作るため、昇格していないシェルでは作成はできても `Remove-Item` が拒否される。LocalSystem で動く Agent では問題にならない。結合テストは昇格していなければ最初に失敗させる。
+
+V1、V11、V12 は `internal/agent/targetserver/powershell/integration_test.go`（`-tags integration`、Windows 上で `CSI_WINSRV_ISCSI_TEST_DIR` を指定して実行）で確認できる。
 
 ### 16.2 未決事項
 

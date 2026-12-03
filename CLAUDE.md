@@ -17,11 +17,12 @@ Windows Server の iSCSI Target Server をバックエンドとする CSI ドラ
 コードを変更したら、以下がすべて通ってから完了とする。
 
 ```bash
-golangci-lint fmt
-golangci-lint run
-go test -race ./...
-GOOS=linux go build ./... && GOOS=windows go build ./...
+make fmt lint test build
 ```
+
+- golangci-lint は golden config が対象とするバージョン（`Makefile` の `GOLANGCI_LINT_VERSION`）を `bin/` に入れて使う。PATH 上の golangci-lint はバージョンが違うと設定を読めないので使わない。
+- `lint` と `build` は Linux と Windows (`GOOS=windows`) の両方で行う。Windows 専用ファイル（`_windows.go`、`integration` タグ）は片方だけでは検査されないため。
+- `.proto` を変更したら `make generate`（`buf lint` と `buf generate`）を実行し、生成コードもコミットする。
 
 ## golden config で特に効く制約
 
@@ -30,7 +31,9 @@ GOOS=linux go build ./... && GOOS=windows go build ./...
 - **テストは外部パッケージ** (`package foo_test`) に書く (`testpackage`)。非公開関数のテストは `internal_test.go`、テスト用の公開は `export_test.go` に置く。
 - **グローバル変数と `init()` は禁止** (`gochecknoglobals`, `gochecknoinits`)。依存はコンストラクタで注入する。sentinel error と `//go:embed` は許可される。
 - **`log` パッケージは `main.go` 以外で禁止**。`log/slog` を使い、グローバルロガーは使わず、`ctx` があるスコープでは `InfoContext` などを使う (`depguard`, `sloglint`)。
-- `//nolint` は対象 linter の明示と理由の記載が必須 (`nolintlint`)。
+- **`err` などの再宣言によるシャドーイングは禁止** (`govet` の `shadow` を strict で有効化)。`err` を宣言済みのスコープで `if err := f(); err != nil` と書けないので、`err = f()` で代入してから判定する。
+- `//nolint` は対象 linter の明示と理由の記載が必須 (`nolintlint`)。使われていない `//nolint` もエラーになる。
+- 型名が独自 string 型の enum は `switch` / map リテラルで全値の網羅を求められる (`exhaustive`)。空 map は `make` で作る。
 - 名前付き戻り値は禁止 (`nonamedreturns`)。`return nil, nil` は禁止 (`nilnil`)。
 - 型アサーションは必ず ok を確認する (`errcheck`)。enum の `switch` は全ケースを網羅する (`exhaustive`)。
 - proto メッセージのフィールドは getter (`req.GetVolumeId()`) で読む (`protogetter`)。
