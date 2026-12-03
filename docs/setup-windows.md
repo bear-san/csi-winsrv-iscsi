@@ -1,6 +1,6 @@
 # Windows Server のセットアップ
 
-Agent（`csi-winsrv-iscsi-agent`）を Windows Server に導入し、Windows サービスとして起動する手順。設計の背景は [design.md](design.md) の §7 と §10 を参照。
+Agent（`csi-winsrv-iscsi-agent`）を Windows Server に導入し、Windows サービスとして起動する手順。Kubernetes 側の手順は [setup-kubernetes.md](setup-kubernetes.md)。設計の背景は [design.md](design.md) の §7 と §10 を参照。
 
 PowerShell のコマンドは、すべて**管理者として起動した PowerShell** で実行する。
 
