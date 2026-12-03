@@ -30,6 +30,7 @@ import (
 	"github.com/bear-san/csi-winsrv-iscsi/internal/iscsi"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/metrics"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/mounter"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/orphans"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/stage"
 )
 
@@ -42,6 +43,7 @@ const (
 	defaultHostRoot   = "/host"
 	// shutdownTimeout stays below the default 30 second termination grace period of a Pod.
 	shutdownTimeout = 20 * time.Second
+	orphansTimeout  = 5 * time.Minute
 	// maxNodeIDBytes is the limit the CSI spec recommends for compatibility with older COs.
 	maxNodeIDBytes = 128
 	maxDriverName  = 63
@@ -66,7 +68,7 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case errors.Is(err, errUsage), errors.Is(err, flag.ErrHelp):
 		_, _ = fmt.Fprintln(stderr, err)
-		_, _ = fmt.Fprintln(stderr, "usage: csi-winsrv-iscsi controller|node|version [flags]")
+		_, _ = fmt.Fprintln(stderr, "usage: csi-winsrv-iscsi controller|node|orphans|version [flags]")
 
 		return exitUsage
 	default:
@@ -133,6 +135,8 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return controllerCommand(ctx, args[1:], stdout, stderr)
 	case "node":
 		return nodeCommand(ctx, args[1:], stdout, stderr)
+	case "orphans":
+		return orphansCommand(ctx, args[1:], stdout, stderr)
 	case "version":
 		_, err := fmt.Fprintln(stdout, Version())
 
@@ -247,6 +251,65 @@ func nodeCommand(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	}
 
 	return Serve(ctx, opts)
+}
+
+// orphansCommand reports volumes without PersistentVolumes. It only reads, so that an administrator
+// decides what to delete.
+func orphansCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("orphans", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	configPath := fs.String("config", defaultConfigPath, "path to the controller configuration file")
+	driverName := fs.String("driver-name", DefaultDriverName, "CSI driver name in the PersistentVolumes")
+	pvList := fs.String("pv-list", "-", `output of "kubectl get pv -o json", or - for standard input`)
+	timeout := fs.Duration("timeout", orphansTimeout, "time limit for listing the volumes of all backends")
+
+	err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+
+	pvs, err := readPersistentVolumes(*pvList)
+	if err != nil {
+		return err
+	}
+
+	cfg, err := agentclient.Load(*configPath)
+	if err != nil {
+		return err
+	}
+
+	agents, err := agentclient.Dial(cfg, slog.New(slog.NewTextHandler(stderr, nil)))
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = agents.Close() }()
+
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+
+	report, err := orphans.Find(ctx, agents, pvs, *driverName)
+	if err != nil {
+		return err
+	}
+
+	return orphans.Write(stdout, report)
+}
+
+func readPersistentVolumes(path string) ([]orphans.PersistentVolume, error) {
+	if path == "-" {
+		return orphans.ParsePersistentVolumes(os.Stdin)
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open PersistentVolume list: %w", err)
+	}
+
+	defer func() { _ = f.Close() }()
+
+	return orphans.ParsePersistentVolumes(f)
 }
 
 // readNodeID reads the initiator name used as the node ID; the controller passes it to the agent as is.
