@@ -117,7 +117,7 @@ func integrationInitiators(t *testing.T, c *powershell.Client) {
 			t.Fatalf("GetTarget() error = %v", err)
 		}
 
-		if diff := cmp.Diff(ids, target.InitiatorIDs, cmpEmpty()); diff != "" {
+		if diff := cmp.Diff(ids, target.InitiatorIDs, cmpEmpty(), cmpMethodFold()); diff != "" {
 			t.Errorf("InitiatorIDs after setting %v (-want +got):\n%s", ids, diff)
 		}
 
@@ -164,6 +164,14 @@ func integrationRemove(t *testing.T, c *powershell.Client, path string) {
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("file remains after DeleteFile: %v", err)
 	}
+}
+
+// cmpMethodFold ignores the case of Method because Get-IscsiServerTarget reports the enum name ("Iqn"),
+// while Set-IscsiServerTarget accepts any case.
+func cmpMethodFold() cmp.Option {
+	return cmp.Comparer(func(x, y targetserver.InitiatorID) bool {
+		return strings.EqualFold(x.Method, y.Method) && x.Value == y.Value
+	})
 }
 
 func cmpEmpty() cmp.Option {

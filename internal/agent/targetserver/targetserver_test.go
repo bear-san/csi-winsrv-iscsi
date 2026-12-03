@@ -24,6 +24,7 @@ func TestInitiatorID_IsIQN(t *testing.T) {
 	}{
 		{method: "IQN", want: true},
 		{method: "iqn", want: true},
+		{method: "Iqn", want: true},
 		{method: "IPAddress", want: false},
 		{method: "", want: false},
 	}

@@ -576,8 +576,16 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 | V10 | CI（GitHub Actions の Windows ランナー等）で iSCSI Target Server 役割を追加できるか | Agent 結合テストの自動化方法 |
 | V11 | cmdlet が返すオブジェクトのプロパティ名と型（`DiskType`、`Status`、`InitiatorIds` の `Method` / `Value`、`LunMappings`、`Portals` の `IPEndpoint` など） | `prelude.ps1` / `get-portals.ps1` の変換処理 |
 | V12 | `-EncodedCommand` 実行時に標準入力からパラメータを読めるか（`[Console]::In.ReadToEnd()`） | PowerShell バックエンドのパラメータ受け渡し |
+| V13 | `Remove-IscsiVirtualDisk` の直後に VHDX ファイルを削除できるか | `delete-file.ps1` の再試行 |
 
-V1、V11、V12 は `internal/agent/targetserver/powershell/integration_test.go`（`-tags integration`、Windows 上で `CSI_WINSRV_ISCSI_TEST_DIR` を指定して実行）で確認できる。
+実機での確認結果（2026-12 時点、1 台で結合テストを実行）:
+
+- V1: 置き換えである（2 回目の設定で 1 回目の IQN が残らない）。
+- V11: `InitiatorIds` の `Method` は列挙型名の `Iqn` で返る。Agent は大文字小文字を区別せずに比較する。
+- V12: 読める。
+- V13: 直後の `Remove-Item` が「アクセス拒否」で失敗した。解放待ちと推測し、`delete-file.ps1` は最大 10 秒再試行する。原因は未確定。
+
+V1、V11、V12、V13 は `internal/agent/targetserver/powershell/integration_test.go`（`-tags integration`、Windows 上で `CSI_WINSRV_ISCSI_TEST_DIR` を指定して実行）で確認できる。
 
 ### 16.2 未決事項
 

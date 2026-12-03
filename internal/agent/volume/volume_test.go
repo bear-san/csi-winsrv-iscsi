@@ -586,6 +586,50 @@ func TestManager_AllowInitiator_CaseInsensitive(t *testing.T) {
 	}
 }
 
+// The real target server reports the method as the enum name "Iqn".
+func TestManager_InitiatorMethodAsReported(t *testing.T) {
+	t.Parallel()
+
+	m, client := newManager(t)
+	createVolume(t, m)
+
+	err := client.SetTargetInitiators(t.Context(), volName, []targetserver.InitiatorID{{Method: "Iqn", Value: iqnA}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := len(client.Calls())
+
+	v, err := m.AllowInitiator(t.Context(), "", volName, iqnA, true)
+	if err != nil {
+		t.Fatalf("AllowInitiator() error = %v", err)
+	}
+
+	if diff := cmp.Diff([]string{iqnA}, v.InitiatorIQNs); diff != "" {
+		t.Errorf("InitiatorIQNs mismatch (-want +got):\n%s", diff)
+	}
+
+	for _, op := range client.Calls()[before:] {
+		if op == fake.OpSetTargetInitiators {
+			t.Error("AllowInitiator() rewrote the list for an already allowed IQN")
+		}
+	}
+
+	err = m.DenyInitiator(t.Context(), "", volName, iqnA)
+	if err != nil {
+		t.Fatalf("DenyInitiator() error = %v", err)
+	}
+
+	tgt, err := client.GetTarget(t.Context(), volName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(tgt.InitiatorIDs) != 0 {
+		t.Errorf("InitiatorIDs after DenyInitiator() = %v, want none", tgt.InitiatorIDs)
+	}
+}
+
 func TestManager_AllowInitiator_Exclusive(t *testing.T) {
 	t.Parallel()
 
