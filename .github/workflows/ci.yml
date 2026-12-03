@@ -25,12 +25,23 @@ jobs:
       - name: Render manifests
         run: kubectl kustomize deploy/kubernetes > /dev/null
 
-  image:
+  # Builds the release artifacts and images with GoReleaser, without publishing them.
+  snapshot:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build image
-        run: make image
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # The node image runs apt-get for arm64 as well.
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.20.3
+          args: release --snapshot --clean
 
   # Runs the Windows-only unit tests (service handler) on a real Windows host.
   test-windows:

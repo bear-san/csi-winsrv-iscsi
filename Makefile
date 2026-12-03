@@ -2,6 +2,8 @@ GOLANGCI_LINT_VERSION ?= v2.15.0
 # The golden config targets a specific golangci-lint release, so a pinned copy is
 # installed into bin/ instead of relying on whatever version is on PATH.
 GOLANGCI_LINT := $(CURDIR)/bin/golangci-lint-$(GOLANGCI_LINT_VERSION)
+GORELEASER_VERSION ?= v2.20.3
+GORELEASER := $(CURDIR)/bin/goreleaser-$(GORELEASER_VERSION)
 
 .PHONY: all
 all: generate fmt lint test build
@@ -14,6 +16,11 @@ generate:
 $(GOLANGCI_LINT):
 	GOBIN=$(CURDIR)/bin/tmp go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 	mv $(CURDIR)/bin/tmp/golangci-lint $@
+	rmdir $(CURDIR)/bin/tmp
+
+$(GORELEASER):
+	GOBIN=$(CURDIR)/bin/tmp go install github.com/goreleaser/goreleaser/v2@$(GORELEASER_VERSION)
+	mv $(CURDIR)/bin/tmp/goreleaser $@
 	rmdir $(CURDIR)/bin/tmp
 
 .PHONY: fmt
@@ -42,11 +49,14 @@ build:
 build-agent:
 	GOOS=windows GOARCH=amd64 go build -o bin/csi-winsrv-iscsi-agent.exe ./cmd/csi-winsrv-iscsi-agent
 
-IMAGE ?= ghcr.io/bear-san/csi-winsrv-iscsi:dev
+.PHONY: release-check
+release-check: $(GORELEASER)
+	$(GORELEASER) check
 
-.PHONY: image
-image:
-	docker build -t $(IMAGE) .
+# Builds the release binaries, archives, and images locally without publishing anything.
+.PHONY: snapshot
+snapshot: $(GORELEASER)
+	$(GORELEASER) release --snapshot --clean
 
 .PHONY: manifests
 manifests:

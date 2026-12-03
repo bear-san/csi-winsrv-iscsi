@@ -101,7 +101,7 @@ func startDriver(t *testing.T, agent agentv1.AgentServiceClient, byPathDir strin
 	}
 
 	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(driver.UnaryInterceptor(slog.New(slog.DiscardHandler))))
-	csi.RegisterIdentityServer(srv, driver.NewIdentity("winsrv-iscsi.csi.example.com", "sanity", true))
+	csi.RegisterIdentityServer(srv, driver.NewIdentity("winsrv-iscsi.csi.in-forest.cloud", "sanity", true))
 	csi.RegisterControllerServer(srv, driver.NewController(agents))
 	csi.RegisterNodeServer(srv, node)
 

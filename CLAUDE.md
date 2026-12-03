@@ -23,6 +23,7 @@ make fmt lint test build
 - golangci-lint は golden config が対象とするバージョン（`Makefile` の `GOLANGCI_LINT_VERSION`）を `bin/` に入れて使う。PATH 上の golangci-lint はバージョンが違うと設定を読めないので使わない。
 - `lint` と `build` は Linux と Windows (`GOOS=windows`) の両方で行う。Windows 専用ファイル（`_windows.go`、`integration` タグ）は片方だけでは検査されないため。
 - `.proto` を変更したら `make generate`（`buf lint` と `buf generate`）を実行し、生成コードもコミットする。
+- 配布物（バイナリ、イメージ）は GoReleaser でビルドする。`.goreleaser.yaml` や `build/` の Dockerfile を変更したら `make release-check` と `make snapshot` で確認する。
 
 ## golden config で特に効く制約
 

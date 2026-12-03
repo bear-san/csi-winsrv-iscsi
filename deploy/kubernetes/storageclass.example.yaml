@@ -2,7 +2,7 @@ apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
   name: winsrv-iscsi
-provisioner: winsrv-iscsi.csi.example.com
+provisioner: winsrv-iscsi.csi.in-forest.cloud
 parameters:
   # Required: a backend name from the controller configuration.
   backend: winsrv01

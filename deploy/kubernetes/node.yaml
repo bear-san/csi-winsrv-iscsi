@@ -31,7 +31,7 @@ spec:
           image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.18.1
           args:
             - --csi-address=/csi/csi.sock
-            - --kubelet-registration-path=/var/lib/kubelet/plugins/winsrv-iscsi.csi.example.com/csi.sock
+            - --kubelet-registration-path=/var/lib/kubelet/plugins/winsrv-iscsi.csi.in-forest.cloud/csi.sock
             - --http-endpoint=:9819
           securityContext:
             allowPrivilegeEscalation: false
@@ -74,7 +74,7 @@ spec:
             - name: plugin-dir
               mountPath: /csi
         - name: csi-winsrv-iscsi
-          image: ghcr.io/bear-san/csi-winsrv-iscsi:v0.1.0
+          image: ghcr.io/bear-san/csi-winsrv-iscsi-node:v0.1.0
           args:
             - node
             - --endpoint=unix:///csi/csi.sock
@@ -112,7 +112,7 @@ spec:
       volumes:
         - name: plugin-dir
           hostPath:
-            path: /var/lib/kubelet/plugins/winsrv-iscsi.csi.example.com
+            path: /var/lib/kubelet/plugins/winsrv-iscsi.csi.in-forest.cloud
             type: DirectoryOrCreate
         - name: registration-dir
           hostPath:

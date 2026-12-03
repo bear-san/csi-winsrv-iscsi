@@ -12,10 +12,10 @@ func TestIdentity(t *testing.T) {
 	t.Parallel()
 
 	for _, controller := range []bool{true, false} {
-		id := driver.NewIdentity("winsrv-iscsi.csi.example.com", "v0.1.0", controller)
+		id := driver.NewIdentity("winsrv-iscsi.csi.in-forest.cloud", "v0.1.0", controller)
 
 		info, err := id.GetPluginInfo(t.Context(), &csi.GetPluginInfoRequest{})
-		if err != nil || info.GetName() != "winsrv-iscsi.csi.example.com" || info.GetVendorVersion() != "v0.1.0" {
+		if err != nil || info.GetName() != "winsrv-iscsi.csi.in-forest.cloud" || info.GetVendorVersion() != "v0.1.0" {
 			t.Errorf("GetPluginInfo() = %v, %v", info, err)
 		}
 

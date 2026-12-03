@@ -154,7 +154,7 @@ CSI Volume  pvc-0b5f…            (volume_id: winsrv01/default/pvc-0b5f…)
 
 | 名前 | 定義 | 例 |
 |---|---|---|
-| ドライバ名 | CSI ドライバ名（**仮称**。[§16.2](#162-未決事項) Q1） | `winsrv-iscsi.csi.example.com` |
+| ドライバ名 | CSI ドライバ名（[§16.2](#162-未決事項) Q1 で決定） | `winsrv-iscsi.csi.in-forest.cloud` |
 | backend | Controller の設定で定義する Agent（= Windows Server）の名前。`[a-z0-9-]{1,20}` | `winsrv01` |
 | pool | Agent の設定で定義する VHDX 配置ディレクトリの名前。`[a-z0-9-]{1,20}` | `default` |
 | volumeName | Windows 側リソース名。ターゲット名と VHDX ファイル名に使う | `pvc-0b5f…` |
@@ -186,7 +186,7 @@ apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
   name: winsrv-iscsi
-provisioner: winsrv-iscsi.csi.example.com   # 仮称
+provisioner: winsrv-iscsi.csi.in-forest.cloud
 parameters:
   backend: winsrv01                 # 必須: Controller 設定の backend 名
   pool: default                     # 任意: 既定は Agent 設定の先頭のプール
@@ -471,7 +471,7 @@ backends:
     portals: []   # 指定すると Agent の報告値を上書き（IP アドレスのみ）
 ```
 
-M2 で実装したマニフェストは [deploy/kubernetes](../deploy/kubernetes)（`kubectl apply -k deploy/kubernetes`）。設定ファイルと証明書は、それぞれ Secret `csi-winsrv-iscsi-controller-config`（キー `controller.yaml`）と `csi-winsrv-iscsi-controller-tls`（キー `ca.crt` / `tls.crt` / `tls.key`、cert-manager の Certificate で作れる形）として別途作成する。証明書の Secret は `subPath` を使わずディレクトリとしてマウントし、ローテーション後のファイルを再起動なしで読めるようにする。Controller はクライアント証明書をハンドシェイクごとに読み直すが、CA は起動時に 1 回だけ読む（CA の入れ替えは計画作業として再起動を伴ってよいため）。
+M2 で実装したマニフェストは [deploy/kubernetes](../deploy/kubernetes)（`kubectl apply -k deploy/kubernetes`）。Controller と Node Plugin はイメージが異なる（[§11](#11-リポジトリ構成)）。設定ファイルと証明書は、それぞれ Secret `csi-winsrv-iscsi-controller-config`（キー `controller.yaml`）と `csi-winsrv-iscsi-controller-tls`（キー `ca.crt` / `tls.crt` / `tls.key`、cert-manager の Certificate で作れる形）として別途作成する。証明書の Secret は `subPath` を使わずディレクトリとしてマウントし、ローテーション後のファイルを再起動なしで読めるようにする。Controller はクライアント証明書をハンドシェイクごとに読み直すが、CA は起動時に 1 回だけ読む（CA の入れ替えは計画作業として再起動を伴ってよいため）。
 
 | サイドカー | バージョン（M2 時点の最新安定版） |
 |---|---|
@@ -516,6 +516,8 @@ internal/
   mtls/                      # 証明書を再読み込みする mTLS 設定
   volumeid/                  # volume_id / volumeName の生成と解析
 deploy/                      # kustomize マニフェスト
+build/                       # GoReleaser が使う Dockerfile（Controller 用と Node Plugin 用）
+.goreleaser.yaml             # 配布物のビルド設定
 docs/
   design.md                  # 本ドキュメント
 .golangci.yml                # golden config ベースの lint / フォーマット設定
@@ -524,7 +526,12 @@ Makefile                     # generate / fmt / lint / test / build
 
 - Go モジュールパスは `github.com/bear-san/csi-winsrv-iscsi`。
 - Agent の Windows 依存コードは `winsvc` と `targetserver/powershell` に閉じ込め、それ以外は macOS / Linux でもビルド・テストできるようにする。
-- ドライバ用コンテナイメージは `mkfs.ext4` / `mkfs.xfs` / `mount` / `chroot` などが必要なため、Debian slim ベースとする。
+- 配布物は **GoReleaser**（[.goreleaser.yaml](../.goreleaser.yaml)）でビルドする。tag `v*` の push で GitHub Actions がリリースし、ローカルでは `make snapshot` で公開せずに同じ物を作れる。
+  - Linux 用バイナリ（amd64 / arm64）と、そこから作る 2 つのコンテナイメージ（マルチアーキテクチャ）:
+    - `ghcr.io/bear-san/csi-winsrv-iscsi`（Controller 用）: **distroless/static**（nonroot）。外部コマンドを使わないため。
+    - `ghcr.io/bear-san/csi-winsrv-iscsi-node`（Node Plugin 用）: **Debian slim**。`k8s.io/mount-utils` が `mount` / `blkid` / `mkfs.ext4` / `mkfs.xfs` / `fsck` をイメージ内から実行するため distroless にできない（2026-12-03 決定）。`iscsiadm` は従来どおりホストのものを `chroot /host` で使う。
+  - Agent の Windows 用バイナリ（amd64）を、設定例と一緒に zip で配布する。
+  - ベースイメージはタグとダイジェストで固定する。バージョンは Go が git のタグから埋め込むモジュール情報を使う。
 
 ### 11.1 実装規約
 
@@ -613,7 +620,7 @@ V1、V11、V12 は `internal/agent/targetserver/powershell/integration_test.go`�
 
 | # | 項目 | 現状の仮置き |
 |---|---|---|
-| Q1 | CSI ドライバ名、コンテナイメージのレジストリ | ドライバ名 `winsrv-iscsi.csi.example.com`（仮称）。Go モジュールパスは `github.com/bear-san/csi-winsrv-iscsi` で**決定済み (2026-12-02)** |
+| Q1 | ~~CSI ドライバ名、コンテナイメージのレジストリ~~ | **決定済み (2026-12-03)**: ドライバ名 `winsrv-iscsi.csi.in-forest.cloud`、イメージ `ghcr.io/bear-san/csi-winsrv-iscsi`（Controller）と `ghcr.io/bear-san/csi-winsrv-iscsi-node`（Node Plugin）。Go モジュールパスは `github.com/bear-san/csi-winsrv-iscsi`（2026-12-02 決定） |
 | Q2 | サポートする Windows Server のバージョン | 2019 / 2022 / 2025 |
 | Q3 | サポートするノード OS・ディストリビューション | Linux のみ（open-iscsi が動くもの） |
 | Q4 | ~~想定規模。サーバー 1 台あたり約 256 ボリュームという上限は許容できるか~~ | **決定済み (2026-12-02)**: 許容できる。「1 ボリューム = 1 ターゲット」で確定 |

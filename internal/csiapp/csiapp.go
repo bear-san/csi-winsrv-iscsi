@@ -31,8 +31,8 @@ import (
 )
 
 const (
-	// DefaultDriverName is provisional until the name is decided (design doc Q1).
-	DefaultDriverName = "winsrv-iscsi.csi.example.com"
+	// DefaultDriverName is the name registered in the CSIDriver object.
+	DefaultDriverName = "winsrv-iscsi.csi.in-forest.cloud"
 
 	defaultEndpoint   = "unix:///csi/csi.sock"
 	defaultConfigPath = "/etc/csi-winsrv-iscsi/controller.yaml"
