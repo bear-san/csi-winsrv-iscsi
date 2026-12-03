@@ -410,3 +410,78 @@ func TestClient_CanceledContext(t *testing.T) {
 		t.Errorf("NewTarget() error = %v, want context.Canceled", err)
 	}
 }
+
+func TestClient_ResizeVirtualDisk(t *testing.T) {
+	t.Parallel()
+
+	c := fake.New()
+
+	if err := c.ResizeVirtualDisk(t.Context(), diskPath, 2<<30); !errors.Is(err, targetserver.ErrNotFound) {
+		t.Fatalf("ResizeVirtualDisk() error = %v, want ErrNotFound", err)
+	}
+
+	newDisk(t, c)
+
+	if err := c.ResizeVirtualDisk(t.Context(), diskPath, 2<<30); err != nil {
+		t.Fatalf("ResizeVirtualDisk() error = %v", err)
+	}
+
+	d, err := c.GetVirtualDisk(t.Context(), diskPath)
+	if err != nil {
+		t.Fatalf("GetVirtualDisk() error = %v", err)
+	}
+
+	if d.SizeBytes != 2<<30 {
+		t.Errorf("SizeBytes = %d, want %d", d.SizeBytes, 2<<30)
+	}
+}
+
+func TestClient_ListVirtualDisks(t *testing.T) {
+	t.Parallel()
+
+	c := fake.New()
+
+	got, err := c.ListVirtualDisks(t.Context())
+	if err != nil || len(got) != 0 {
+		t.Fatalf("ListVirtualDisks() = %v, %v, want empty", got, err)
+	}
+
+	newDisk(t, c)
+
+	got, err = c.ListVirtualDisks(t.Context())
+	if err != nil {
+		t.Fatalf("ListVirtualDisks() error = %v", err)
+	}
+
+	if len(got) != 1 || got[0].Path != diskPath {
+		t.Errorf("ListVirtualDisks() = %v, want %s", got, diskPath)
+	}
+}
+
+func TestClient_ListTargets(t *testing.T) {
+	t.Parallel()
+
+	c := fake.New()
+	newTarget(t, c)
+
+	got, err := c.ListTargets(t.Context())
+	if err != nil {
+		t.Fatalf("ListTargets() error = %v", err)
+	}
+
+	if len(got) != 1 || got[0].Name != targetName {
+		t.Errorf("ListTargets() = %v, want %s", got, targetName)
+	}
+}
+
+func TestClient_GetFreeSpace(t *testing.T) {
+	t.Parallel()
+
+	c := fake.New()
+	c.SetFreeSpace(5 << 30)
+
+	got, err := c.GetFreeSpace(t.Context(), diskPath)
+	if err != nil || got != 5<<30 {
+		t.Errorf("GetFreeSpace() = %d, %v, want %d", got, err, 5<<30)
+	}
+}

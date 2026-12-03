@@ -440,3 +440,69 @@ func TestClient_UsesLastResult(t *testing.T) {
 		t.Errorf("GetTarget() error = %v, want the last result to be used", err)
 	}
 }
+
+func TestClient_ResizeVirtualDisk(t *testing.T) {
+	t.Parallel()
+
+	c, r := newClient(t, ok(t, nil))
+
+	if err := c.ResizeVirtualDisk(t.Context(), diskPath, 2<<30); err != nil {
+		t.Fatalf("ResizeVirtualDisk() error = %v", err)
+	}
+
+	assertCall(t, r, "Resize-IscsiVirtualDisk -Path $Params.path", map[string]any{
+		"path":      diskPath,
+		"sizeBytes": "2147483648",
+	})
+}
+
+func TestClient_ListVirtualDisks(t *testing.T) {
+	t.Parallel()
+
+	c, r := newClient(t, ok(t, map[string]any{"disks": []map[string]any{diskResult()}}))
+
+	got, err := c.ListVirtualDisks(t.Context())
+	if err != nil {
+		t.Fatalf("ListVirtualDisks() error = %v", err)
+	}
+
+	if len(got) != 1 || got[0].Path != diskPath {
+		t.Errorf("ListVirtualDisks() = %v", got)
+	}
+
+	assertCall(t, r, "Get-IscsiVirtualDisk", map[string]any{})
+}
+
+func TestClient_ListTargets(t *testing.T) {
+	t.Parallel()
+
+	c, r := newClient(t, ok(t, map[string]any{"targets": []map[string]any{targetResult()}}))
+
+	got, err := c.ListTargets(t.Context())
+	if err != nil {
+		t.Fatalf("ListTargets() error = %v", err)
+	}
+
+	if len(got) != 1 || got[0].Name != targetName {
+		t.Errorf("ListTargets() = %v", got)
+	}
+
+	assertCall(t, r, "Get-IscsiServerTarget", map[string]any{})
+}
+
+func TestClient_GetFreeSpace(t *testing.T) {
+	t.Parallel()
+
+	c, r := newClient(t, ok(t, map[string]any{"freeBytes": "18446744073709551615"}))
+
+	got, err := c.GetFreeSpace(t.Context(), diskPath)
+	if err != nil {
+		t.Fatalf("GetFreeSpace() error = %v", err)
+	}
+
+	if got != 18446744073709551615 {
+		t.Errorf("GetFreeSpace() = %d", got)
+	}
+
+	assertCall(t, r, "AvailableFreeSpace", map[string]any{"path": diskPath})
+}

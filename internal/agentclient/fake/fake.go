@@ -4,6 +4,7 @@ package fake
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -27,7 +28,13 @@ const (
 	MethodDeleteVolume   Method = "DeleteVolume"
 	MethodAllowInitiator Method = "AllowInitiator"
 	MethodDenyInitiator  Method = "DenyInitiator"
+	MethodExpandVolume   Method = "ExpandVolume"
+	MethodListVolumes    Method = "ListVolumes"
+	MethodGetCapacity    Method = "GetCapacity"
 )
+
+// MaxCapacity is the largest volume the fake accepts.
+const MaxCapacity = 1 << 40
 
 const (
 	mib            = 1 << 20
@@ -45,10 +52,11 @@ type Client struct {
 	pools   []string
 	portals []string
 
-	mu      sync.Mutex
-	volumes map[string]*agentv1.Volume
-	errors  map[Method]error
-	calls   []Method
+	mu        sync.Mutex
+	volumes   map[string]*agentv1.Volume
+	freeBytes int64
+	errors    map[Method]error
+	calls     []Method
 }
 
 var _ agentv1.AgentServiceClient = (*Client)(nil)
@@ -83,6 +91,14 @@ func (c *Client) SetConnected(pool, name string, connected bool) {
 	if v, ok := c.volumes[key(pool, name)]; ok {
 		v.Connected = connected
 	}
+}
+
+// SetFreeBytes sets the free space GetCapacity reports for every pool.
+func (c *Client) SetFreeBytes(n int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.freeBytes = n
 }
 
 // Volume returns a copy of the volume, or nil.
@@ -151,7 +167,7 @@ func (c *Client) CreateVolume(
 	}
 
 	if v, ok := c.volumes[key(pool, req.GetName())]; ok {
-		if v.GetCsiName() != req.GetCsiName() || v.GetCapacityBytes() != size || v.GetVhdType() != vhdType {
+		if v.GetCsiName() != req.GetCsiName() || v.GetCapacityBytes() < size || v.GetVhdType() != vhdType {
 			return nil, status.Errorf(
 				codes.AlreadyExists,
 				"volume %s/%s exists with different attributes",
@@ -285,6 +301,75 @@ func (c *Client) DenyInitiator(
 	})
 
 	return &agentv1.DenyInitiatorResponse{}, nil
+}
+
+// ExpandVolume implements [agentv1.AgentServiceClient].
+func (c *Client) ExpandVolume(
+	_ context.Context, req *agentv1.ExpandVolumeRequest, _ ...grpc.CallOption,
+) (*agentv1.ExpandVolumeResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	err := c.begin(MethodExpandVolume)
+	if err != nil {
+		return nil, err
+	}
+
+	if req.GetCapacityBytes() > MaxCapacity {
+		return nil, status.Errorf(codes.OutOfRange, "capacity %d exceeds %d", req.GetCapacityBytes(), MaxCapacity)
+	}
+
+	v, err := c.lookup(req.GetPool(), req.GetName())
+	if err != nil {
+		return nil, err
+	}
+
+	v.CapacityBytes = max(v.GetCapacityBytes(), roundUpMiB(req.GetCapacityBytes()))
+
+	return &agentv1.ExpandVolumeResponse{Volume: cloneVolume(v)}, nil
+}
+
+// ListVolumes implements [agentv1.AgentServiceClient].
+func (c *Client) ListVolumes(
+	_ context.Context, _ *agentv1.ListVolumesRequest, _ ...grpc.CallOption,
+) (*agentv1.ListVolumesResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	err := c.begin(MethodListVolumes)
+	if err != nil {
+		return nil, err
+	}
+
+	resp := &agentv1.ListVolumesResponse{}
+	for _, k := range slices.Sorted(maps.Keys(c.volumes)) {
+		resp.Volumes = append(resp.Volumes, cloneVolume(c.volumes[k]))
+	}
+
+	return resp, nil
+}
+
+// GetCapacity implements [agentv1.AgentServiceClient].
+func (c *Client) GetCapacity(
+	_ context.Context, req *agentv1.GetCapacityRequest, _ ...grpc.CallOption,
+) (*agentv1.GetCapacityResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	err := c.begin(MethodGetCapacity)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err = c.pool(req.GetPool()); err != nil {
+		return nil, err
+	}
+
+	return &agentv1.GetCapacityResponse{
+		AvailableBytes:         c.freeBytes,
+		MaximumVolumeSizeBytes: MaxCapacity,
+		MinimumVolumeSizeBytes: minCapacity,
+	}, nil
 }
 
 func (c *Client) begin(m Method) error {

@@ -40,6 +40,10 @@ const (
 	opNewVirtualDisk      = "new-virtual-disk"
 	opRemoveVirtualDisk   = "remove-virtual-disk"
 	opDeleteFile          = "delete-file"
+	opResizeVirtualDisk   = "resize-virtual-disk"
+	opListVirtualDisks    = "list-virtual-disks"
+	opGetFreeSpace        = "get-free-space"
+	opListTargets         = "list-targets"
 	opGetTarget           = "get-target"
 	opNewTarget           = "new-target"
 	opSetTargetInitiators = "set-target-initiators"
@@ -128,7 +132,9 @@ func New(runner Runner, logger *slog.Logger) (*Client, error) {
 
 	ops := []string{
 		opCheckPrerequisites, opGetPortals, opGetVirtualDisk, opNewVirtualDisk, opRemoveVirtualDisk, opDeleteFile,
-		opGetTarget, opNewTarget, opSetTargetInitiators, opRemoveTarget, opAddLUNMapping, opRemoveLUNMapping,
+		opResizeVirtualDisk, opListVirtualDisks, opGetFreeSpace,
+		opGetTarget, opNewTarget, opSetTargetInitiators, opRemoveTarget, opListTargets,
+		opAddLUNMapping, opRemoveLUNMapping,
 	}
 
 	built := make(map[string]string, len(ops))
@@ -208,6 +214,56 @@ func (c *Client) DeleteFile(ctx context.Context, path string) error {
 	return err
 }
 
+// ResizeVirtualDisk implements [targetserver.Client].
+func (c *Client) ResizeVirtualDisk(ctx context.Context, path string, sizeBytes uint64) error {
+	_, err := c.run(ctx, opResizeVirtualDisk, resizeParams{Path: path, SizeBytes: strconv.FormatUint(sizeBytes, 10)})
+
+	return err
+}
+
+// ListVirtualDisks implements [targetserver.Client].
+func (c *Client) ListVirtualDisks(ctx context.Context) ([]targetserver.VirtualDisk, error) {
+	type result struct {
+		Disks []targetserver.VirtualDisk `json:"disks"`
+	}
+
+	r, err := invoke[result](ctx, c, opListVirtualDisks, struct{}{})
+	if err != nil {
+		return nil, err
+	}
+
+	return r.Disks, nil
+}
+
+// GetFreeSpace implements [targetserver.Client].
+func (c *Client) GetFreeSpace(ctx context.Context, path string) (uint64, error) {
+	type result struct {
+		// A string avoids precision loss for UInt64 in JSON.
+		FreeBytes uint64 `json:"freeBytes,string"`
+	}
+
+	r, err := invoke[result](ctx, c, opGetFreeSpace, pathParams{Path: path})
+	if err != nil {
+		return 0, err
+	}
+
+	return r.FreeBytes, nil
+}
+
+// ListTargets implements [targetserver.Client].
+func (c *Client) ListTargets(ctx context.Context) ([]targetserver.Target, error) {
+	type result struct {
+		Targets []targetserver.Target `json:"targets"`
+	}
+
+	r, err := invoke[result](ctx, c, opListTargets, struct{}{})
+	if err != nil {
+		return nil, err
+	}
+
+	return r.Targets, nil
+}
+
 // GetTarget implements [targetserver.Client].
 func (c *Client) GetTarget(ctx context.Context, name string) (*targetserver.Target, error) {
 	return invoke[*targetserver.Target](ctx, c, opGetTarget, nameParams{Name: name})
@@ -254,6 +310,11 @@ func (c *Client) RemoveLUNMapping(ctx context.Context, targetName, path string) 
 
 type pathParams struct {
 	Path string `json:"path"`
+}
+
+type resizeParams struct {
+	Path      string `json:"path"`
+	SizeBytes string `json:"sizeBytes"`
 }
 
 type nameParams struct {

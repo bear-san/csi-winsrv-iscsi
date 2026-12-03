@@ -313,6 +313,10 @@ func (m *Manager) resolve(poolName, name string) (Pool, error) {
 		return Pool{}, err
 	}
 
+	return m.resolvePool(poolName)
+}
+
+func (m *Manager) resolvePool(poolName string) (Pool, error) {
 	if poolName == "" {
 		return m.pools[0], nil
 	}

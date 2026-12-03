@@ -190,6 +190,53 @@ func (s *Server) DenyInitiator(
 	return &agentv1.DenyInitiatorResponse{}, nil
 }
 
+// ExpandVolume implements [agentv1.AgentServiceServer].
+func (s *Server) ExpandVolume(
+	ctx context.Context,
+	req *agentv1.ExpandVolumeRequest,
+) (*agentv1.ExpandVolumeResponse, error) {
+	v, err := runDetached(ctx, s, req.GetName(), func(opCtx context.Context) (*volume.Volume, error) {
+		return s.manager.Expand(opCtx, req.GetPool(), req.GetName(), req.GetCapacityBytes())
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &agentv1.ExpandVolumeResponse{Volume: toProtoVolume(v)}, nil
+}
+
+// ListVolumes implements [agentv1.AgentServiceServer].
+func (s *Server) ListVolumes(ctx context.Context, _ *agentv1.ListVolumesRequest) (*agentv1.ListVolumesResponse, error) {
+	vols, err := s.manager.List(ctx)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+
+	resp := &agentv1.ListVolumesResponse{Volumes: make([]*agentv1.Volume, 0, len(vols))}
+	for i := range vols {
+		resp.Volumes = append(resp.Volumes, toProtoVolume(&vols[i]))
+	}
+
+	return resp, nil
+}
+
+// GetCapacity implements [agentv1.AgentServiceServer].
+func (s *Server) GetCapacity(
+	ctx context.Context,
+	req *agentv1.GetCapacityRequest,
+) (*agentv1.GetCapacityResponse, error) {
+	c, err := s.manager.Capacity(ctx, req.GetPool())
+	if err != nil {
+		return nil, toStatus(err)
+	}
+
+	return &agentv1.GetCapacityResponse{
+		AvailableBytes:         c.AvailableBytes,
+		MaximumVolumeSizeBytes: c.MaximumVolumeBytes,
+		MinimumVolumeSizeBytes: c.MinimumVolumeBytes,
+	}, nil
+}
+
 func runDetached[T any](ctx context.Context, s *Server, key string, op func(context.Context) (T, error)) (T, error) {
 	var zero T
 

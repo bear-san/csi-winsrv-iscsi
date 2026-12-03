@@ -103,6 +103,12 @@ type Client interface {
 	RemoveVirtualDisk(ctx context.Context, path string) error
 	// DeleteFile deletes a file. Succeeds if the file does not exist.
 	DeleteFile(ctx context.Context, path string) error
+	// ResizeVirtualDisk changes the size of a virtual disk. Returns ErrNotFound if absent.
+	ResizeVirtualDisk(ctx context.Context, path string, sizeBytes uint64) error
+	// ListVirtualDisks returns every virtual disk on the server.
+	ListVirtualDisks(ctx context.Context) ([]VirtualDisk, error)
+	// GetFreeSpace returns the bytes available on the volume that holds path.
+	GetFreeSpace(ctx context.Context, path string) (uint64, error)
 
 	// GetTarget returns ErrNotFound if no target has the name.
 	GetTarget(ctx context.Context, name string) (*Target, error)
@@ -112,6 +118,8 @@ type Client interface {
 	SetTargetInitiators(ctx context.Context, name string, ids []InitiatorID) error
 	// RemoveTarget returns ErrNotFound if absent.
 	RemoveTarget(ctx context.Context, name string) error
+	// ListTargets returns every target on the server.
+	ListTargets(ctx context.Context) ([]Target, error)
 
 	// AddLUNMapping maps a virtual disk to a target. Returns ErrNotFound if either is absent.
 	AddLUNMapping(ctx context.Context, targetName, path string, lun uint32) error
