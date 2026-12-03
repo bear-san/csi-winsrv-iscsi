@@ -14,5 +14,4 @@ parameters:
   csi.storage.k8s.io/fstype: ext4
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
-# Expansion is not implemented yet (milestone M3).
-allowVolumeExpansion: false
+allowVolumeExpansion: true

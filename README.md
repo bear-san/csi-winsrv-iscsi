@@ -4,7 +4,7 @@ English | [日本語](README_ja.md)
 
 A CSI driver that uses the **iSCSI Target Server of Windows Server** as storage for Kubernetes. When a PersistentVolume is provisioned, the driver creates a VHDX and a dedicated iSCSI target on Windows Server, and the node running the Pod logs in to the target and mounts the volume.
 
-> **Status: under development, not released yet.** The agent (milestone M1) has passed its integration test on a real Windows Server. The controller and the node plugin (M2) pass [csi-sanity](https://github.com/kubernetes-csi/csi-test) and have been verified on a real cluster (create a PVC, mount it in a Pod, delete it).
+> **Status: under development, not released yet.** The agent (milestone M1) has passed its integration test on a real Windows Server. The controller and the node plugin (M2) pass [csi-sanity](https://github.com/kubernetes-csi/csi-test) and have been verified on a real cluster (create a PVC, mount it in a Pod, delete it). M3 (expansion, raw block volumes, capacity, metrics, orphan detection) is implemented and passes csi-sanity; the external storage E2E suite has yet to be run on a real cluster.
 
 ## Architecture
 
@@ -37,12 +37,16 @@ flowchart LR
 
 - Dynamic provisioning and deletion of volumes (dynamic or fixed VHDX)
 - Attach and detach with per-node access control based on the initiator IQN
-- ext4 and xfs file systems, `ReadWriteOnce`
+- ext4 and xfs file systems, and raw block volumes, with `ReadWriteOnce`
+- Online volume expansion
+- Capacity reporting (`GetCapacity`), volume listing, and volume statistics for kubelet
+- Prometheus metrics from the controller, the node plugin, and the agent
+- `csi-winsrv-iscsi orphans`, which reports volumes that no PersistentVolume refers to
 - Multiple Windows Servers (backends) and multiple VHDX directories (pools) per server
 - Idempotent operations that converge on retry after a partial failure
 - Mutual TLS between the controller and the agent, with certificate rotation without restarts
 
-Planned (see the [milestones](docs/design.md#14-マイルストーン)): volume expansion, raw block volumes, capacity reporting, metrics (M3); CHAP, snapshots and clones, multipath (M4).
+Planned (see the [milestones](docs/design.md#14-マイルストーン)): CHAP, snapshots and clones, multipath (M4).
 
 ## Requirements
 
@@ -77,6 +81,7 @@ The [design document](docs/design.md) (Japanese) describes the design and its ra
 
 - **Pinned tools**: golangci-lint and GoReleaser are installed into `bin/` at the versions pinned in the `Makefile`.
 - **csi-sanity**: it runs as part of `go test` (`internal/driver/sanity_test.go`).
+- **External storage E2E**: [test/e2e/testdriver.yaml](test/e2e/testdriver.yaml) describes the driver for the Kubernetes E2E suite. Create the StorageClass `winsrv-iscsi` first, then run `e2e.test -ginkgo.focus='External.Storage' -storage.testdriver=test/e2e/testdriver.yaml` against the cluster.
 - **Agent integration test**: it needs a Windows Server with the iSCSI Target Server role. Run it from an elevated shell:
 
   ```powershell

@@ -79,11 +79,15 @@ spec:
             - node
             - --endpoint=unix:///csi/csi.sock
             - --host-root=/host
+            # Host network, like the health check ports.
+            - --metrics-address=:9817
           securityContext:
             privileged: true
           ports:
             - name: healthz
               containerPort: 9818
+            - name: metrics
+              containerPort: 9817
           livenessProbe:
             httpGet:
               path: /healthz

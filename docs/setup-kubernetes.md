@@ -47,7 +47,7 @@ The node plugin uses the host's `iscsiadm` and `iscsid`. Every Linux node must m
 
 - **Windows Server is reachable**: nodes can reach the agent's iSCSI portals (3260/tcp by default).
 - **kubelet root directory**: it is `/var/lib/kubelet`. On distributions that use another location, such as k0s or MicroK8s, change the hostPath volumes and `--kubelet-registration-path` in [node.yaml](../deploy/kubernetes/node.yaml).
-- **Health check ports**: the node plugin runs with `hostNetwork` and uses ports 9818 and 9819 on the node. Nothing else may use them.
+- **Ports**: the node plugin runs with `hostNetwork` and uses ports 9817 (metrics), 9818, and 9819 (health checks) on the node. Nothing else may use them.
 
 ## 2. Prepare the certificate
 
@@ -142,7 +142,7 @@ This creates:
 - The namespace `csi-winsrv-iscsi` (Pod Security `privileged`, because the node plugin uses privileged containers and host namespaces)
 - The CSIDriver `winsrv-iscsi.csi.in-forest.cloud`
 - The controller's ServiceAccount and RBAC
-- The controller Deployment (with external-provisioner, external-attacher, and livenessprobe)
+- The controller Deployment (with external-provisioner, external-attacher, external-resizer, and livenessprobe)
 - The node plugin DaemonSet (with node-driver-registrar and livenessprobe)
 
 Check that everything started:
@@ -171,7 +171,7 @@ parameters:
   csi.storage.k8s.io/fstype: ext4
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
-allowVolumeExpansion: false
+allowVolumeExpansion: true
 ```
 
 | Parameter | Required | Description |
@@ -183,9 +183,9 @@ allowVolumeExpansion: false
 
 - **Parameter validation**: any other parameter makes PVC creation fail with `InvalidArgument`. Parameters starting with `csi.storage.k8s.io/` are the exception; the sidecars add them, so they are ignored.
 - **Access modes**: only `ReadWriteOnce`. Multi-node modes such as `ReadWriteMany` and `ReadOnlyMany`, and `ReadWriteOncePod`, are not supported.
-- **Volume mode**: file system volumes only. Raw block (`volumeMode: Block`) is not supported yet.
+- **Volume mode**: both file system volumes and raw block volumes (`volumeMode: Block`).
 - **Size**: rounded up to a MiB. The minimum is 4 MiB and the default is 1 GiB. The maximum is the agent's `limits.maxVolumeSizeBytes`.
-- **Expansion**: not implemented yet (milestone M3), so keep `allowVolumeExpansion` set to `false`.
+- **Expansion**: with `allowVolumeExpansion: true`, raise the PVC's `resources.requests.storage`. The VHDX grows on the Windows Server, and the node rescans the session and grows the file system, also while a Pod uses the volume. Volumes cannot shrink.
 
 ## 6. Check that it works
 
@@ -225,6 +225,32 @@ It works when:
 - **Pod**: the Pod becomes `Running`, and `sudo iscsiadm -m session` on the node lists the target.
 
 Deleting the Pod and the PVC logs the node out, revokes its access, and deletes the target and the VHDX, in that order.
+
+## 7. Metrics
+
+The controller serves Prometheus metrics on port 9810 and the node plugin on port 9817 of each node (`--metrics-address`; both containers name the port `metrics`). Scrape them with a PodMonitor or your own scrape configuration.
+
+| Metric | Description |
+|---|---|
+| `csi_winsrv_iscsi_controller_grpc_requests_total`, `csi_winsrv_iscsi_node_grpc_requests_total` | CSI calls by method and status code |
+| `csi_winsrv_iscsi_controller_grpc_request_duration_seconds`, `csi_winsrv_iscsi_node_grpc_request_duration_seconds` | Duration of CSI calls by method |
+
+Go runtime and process metrics are served too. The agent has its own metrics; see [setup-windows.md](setup-windows.md#metrics).
+
+## 8. Find orphaned volumes
+
+A volume can be left on the Windows Server when, for example, its PersistentVolume was removed by hand. `csi-winsrv-iscsi orphans` compares the volumes of every backend with the PersistentVolumes and prints both kinds of mismatch. It only reads; deleting is up to you.
+
+Run it in the controller Pod, which has the configuration and the certificates:
+
+```bash
+kubectl get pv -o json | kubectl -n csi-winsrv-iscsi exec -i deploy/csi-winsrv-iscsi-controller -c csi-winsrv-iscsi -- \
+  csi-winsrv-iscsi orphans --config=/etc/csi-winsrv-iscsi/config/controller.yaml
+```
+
+- **ORPHANED VOLUME**: a volume on an agent that no PersistentVolume of this driver refers to. Check that nothing uses it, then delete the target and the VHDX on the Windows Server.
+- **PERSISTENT VOLUME**: a PersistentVolume whose volume was not found, with the reason.
+- **Not covered**: a volume whose creation stopped halfway (a VHDX without a target, for example) is not listed by the agent, so it does not appear.
 
 ## Troubleshooting
 

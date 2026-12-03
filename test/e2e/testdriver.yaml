@@ -1,0 +1,31 @@
+# Test driver definition for the Kubernetes external storage E2E suite:
+#   e2e.test -ginkgo.focus='External.Storage.*winsrv-iscsi' -storage.testdriver=test/e2e/testdriver.yaml
+# It uses an existing StorageClass, created from deploy/kubernetes/storageclass.example.yaml.
+StorageClass:
+  FromExistingClassName: winsrv-iscsi
+DriverInfo:
+  Name: winsrv-iscsi.csi.in-forest.cloud
+  SupportedSizeRange:
+    Min: 1Gi
+    Max: 16Gi
+  SupportedFsType:
+    ext4: {}
+    xfs: {}
+  Capabilities:
+    persistence: true
+    block: true
+    fsGroup: true
+    exec: true
+    # Several Pods on the node that attached the volume.
+    multipods: true
+    controllerExpansion: true
+    nodeExpansion: true
+    onlineExpansion: true
+    offlineExpansion: true
+    # Access is limited to one node at a time, and snapshots, clones, and topology are not implemented.
+    RWX: false
+    snapshotDataSource: false
+    pvcDataSource: false
+    topology: false
+    capacity: false
+    singleNodeVolume: true

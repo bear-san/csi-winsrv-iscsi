@@ -212,11 +212,13 @@ volumeBindingMode: Immediate
 |---|---|---|
 | Plugin | `CONTROLLER_SERVICE`, `VolumeExpansion.ONLINE` | M2 / M3 |
 | Controller | `CREATE_DELETE_VOLUME`, `PUBLISH_UNPUBLISH_VOLUME` | M2 |
-| Controller | `EXPAND_VOLUME`, `GET_CAPACITY` | M3 |
+| Controller | `EXPAND_VOLUME`, `GET_CAPACITY`, `LIST_VOLUMES`, `LIST_VOLUMES_PUBLISHED_NODES` | M3 |
 | Node | `STAGE_UNSTAGE_VOLUME` | M2 |
 | Node | `GET_VOLUME_STATS`, `EXPAND_VOLUME` | M3 |
 
-対応アクセスモードは `SINGLE_NODE_WRITER` と `SINGLE_NODE_READER_ONLY`。`MULTI_NODE_*` は `InvalidArgument` で拒否する。
+対応アクセスモードは `SINGLE_NODE_WRITER` と `SINGLE_NODE_READER_ONLY`。`MULTI_NODE_*` は `InvalidArgument` で拒否する。アクセスタイプは `Mount`（ext4 / xfs）と、M3 からは `Block`（raw ブロック）に対応する。
+
+`VolumeExpansion.ONLINE` は、セッションのある仮想ディスクを `Resize-IscsiVirtualDisk` で拡張できる前提で広告している（[§16.1](#161-要実機検証事項) V15）。
 
 ### 6.2 全体フロー
 
@@ -258,9 +260,10 @@ sequenceDiagram
 | `DeleteVolume` | `Agent.DeleteVolume`。存在しなければ成功を返す（形式の違う `volume_id` も、このドライバが発行したものではないので成功）。アクティブなセッションが残っていれば `FAILED_PRECONDITION`。設定にない backend の `volume_id` は `FAILED_PRECONDITION`（設定ミスで backend を消したときに、成功扱いにしてボリュームを取り残さないため） |
 | `ControllerPublishVolume` | `node_id` を IQN として検証（IQN でなければこのドライバのノードではないので `NOT_FOUND`）→ `Agent.AllowInitiator`。別の IQN が許可済みなら `FAILED_PRECONDITION`（メッセージにその IQN を含める）。同じ IQN が許可済みなら成功（冪等） |
 | `ControllerUnpublishVolume` | `Agent.DenyInitiator`。ボリュームやイニシエータが存在しなければ成功を返す。`node_id` が空なら、CSI 仕様どおり許可済みのすべての IQN を外す |
-| `ControllerExpandVolume` | `Agent.ExpandVolume`。`node_expansion_required = true` を返す |
+| `ControllerExpandVolume` | 容量を `CreateVolume` と同じ規則で切り上げ → `Agent.ExpandVolume`。現在の容量が要求以上なら何もせず現在の容量を返す（冪等）。raw ブロックでもノードでの再スキャンが要るため、常に `node_expansion_required = true` を返す |
 | `ValidateVolumeCapabilities` | アクセスモードと fstype の検証のみ |
-| `GetCapacity` | `Agent.GetCapacity`（プールのあるボリュームの空き容量） |
+| `GetCapacity` | `Agent.GetCapacity`（プールのある NTFS ボリュームの空き容量）を `available_capacity` に、Agent の上限・下限を `maximum_volume_size` / `minimum_volume_size` にする。動的 VHDX は書き込みに応じて伸びるため、空き容量は控えめな見積もりになる。`backend` パラメータがない、または対応しない capability が指定された場合は、作成できるボリュームがないので 0 を返す |
+| `ListVolumes` | 設定済みの全 backend の `Agent.ListVolumes` を `volume_id` 順に並べて返す。`published_node_ids` には許可済みの IQN（= `node_id`）を入れる。`starting_token` は前ページ最後の `volume_id` とし、それより後ろから返す（ページの間にボリュームが増減してもずれない）。`volume_id` として解釈できないトークンは `ABORTED`。いずれかの backend に到達できなければ、一部だけを返さず `UNAVAILABLE`（欠けた一覧で CO がボリュームの消失と判断しないため） |
 
 共通事項:
 
@@ -274,18 +277,18 @@ sequenceDiagram
 | RPC | 処理 |
 |---|---|
 | `NodeGetInfo` | `/host/etc/iscsi/initiatorname.iscsi` から IQN を読み `node_id` として返す |
-| `NodeStageVolume` | ① ステージ情報を永続化 → ② ノードレコード作成 (`-o new`、`node.startup=manual`) → ③ ログイン → ④ `/dev/disk/by-path/ip-<portal>-iscsi-<iqn>-lun-<lun>` の出現待ち（既定 30 秒、超えたら `DEADLINE_EXCEEDED`）→ ⑤ ファイルシステムの場合は未フォーマットなら mkfs し、staging パスへマウント。②〜④はポータルを先頭から 1 つずつ試し、最初にログインできたものを使う（マルチパスなしで複数ポータルにログインすると、同じ LUN が別々のディスクとして見えるため）。どのポータルでもログインできなければ `UNAVAILABLE` |
+| `NodeStageVolume` | ① ステージ情報を永続化 → ② ノードレコード作成 (`-o new`、`node.startup=manual`) → ③ ログイン → ④ `/dev/disk/by-path/ip-<portal>-iscsi-<iqn>-lun-<lun>` の出現待ち（既定 30 秒、超えたら `DEADLINE_EXCEEDED`）→ ⑤ ファイルシステムの場合は未フォーマットなら mkfs し、staging パスへマウント。raw ブロックの場合は④で終わる。②〜④はポータルを先頭から 1 つずつ試し、最初にログインできたものを使う（マルチパスなしで複数ポータルにログインすると、同じ LUN が別々のディスクとして見えるため）。どのポータルでもログインできなければ `UNAVAILABLE` |
 | `NodeUnstageVolume` | ① ステージ情報を読む → ② アンマウント → ③ ステージ情報にあるすべてのポータルからログアウト → ④ ノードレコード削除 (`-o delete`) → ⑤ ステージ情報を削除 |
-| `NodePublishVolume` | ファイルシステム: staging → target へ bind mount（`readonly` なら `ro`）。ブロック: デバイスファイルを target へ bind mount |
-| `NodeUnpublishVolume` | アンマウントして target パスを削除 |
-| `NodeExpandVolume` | iSCSI セッションを再スキャン → ブロックデバイスのサイズ変化を待つ → ファイルシステムを拡張 (`resize2fs` / `xfs_growfs`) |
-| `NodeGetVolumeStats` | ファイルシステム: `statfs`。ブロック: デバイスサイズ |
+| `NodePublishVolume` | ファイルシステム: staging → target へ bind mount（`readonly` なら `ro`）。ブロック: target にファイルを作り、LUN のデバイスを bind mount。デバイスはステージ情報のポータルから by-path のリンクを探して特定する（ステージ情報の形式は変えない）。ステージされていなければ `FAILED_PRECONDITION` |
+| `NodeUnpublishVolume` | アンマウントして target パス（ディレクトリまたはファイル）を削除 |
+| `NodeExpandVolume` | ステージ情報からデバイスとログイン中のポータルを特定（ステージ情報がなければ `NOT_FOUND`）→ `iscsiadm -m node -T <iqn> -p <portal> --rescan`（V5）→ `blockdev --getsize64` が `required_bytes` 以上になるまで待つ（既定 30 秒、超えたら `DEADLINE_EXCEEDED`）→ ファイルシステムなら `ResizeFs`（`resize2fs` / `xfs_growfs`）で拡張。`volume_capability` が省略されたら `volume_path` がファイルかどうかで raw ブロックかを判断する |
+| `NodeGetVolumeStats` | ファイルシステム: `statfs` でバイト数と inode 数。ブロック（`volume_path` がファイル）: デバイスサイズのみ。`volume_path` が存在しなければ `NOT_FOUND` |
 
 設計上の要点:
 
 - **ステージ情報の永続化**: `NodeUnstageVolume` には接続情報が渡されない（[§3.2](#32-csi-仕様)）ため、`NodeStageVolume` の**最初に** `targetIqn` / `portals` / `lun` を `/var/lib/kubelet/plugins/<ドライバ名>/volumes/<sha256(volume_id)>.json` へ書き出す（一時ファイルに書いてから rename し、途中で落ちても壊れたファイルを残さない）。ログインより前に書くことで、途中で失敗しても後始末ができる。ステージ情報がなく、staging パスにマウントもなければ、`NodeUnstageVolume` は成功を返す。ファイルには `version` を持たせ、後のバージョンでも読めるようにする。
 - **冪等性**: `iscsiadm` の終了コード 15（セッションが既に存在）はログイン成功、21（対象なし）はログアウト成功として扱う。`-o new` で既存レコードがあるときも 15 が返る前提で成功扱いにしている（[§16.1](#161-要実機検証事項) V13）。マウント済みなら同じデバイスであることを確認して成功を返し、別のデバイスなら `FAILED_PRECONDITION`。
-- **raw ブロック**は M3 で対応する。M2 では `Block` のアクセスタイプを `INVALID_ARGUMENT` で拒否する。
+- **raw ブロック**（M3）: Stage はログインとデバイスの出現待ちだけを行い、Publish でデバイスを Pod 用のファイルへ bind mount する。Unstage は staging パスにマウントがないのでログアウトだけになる。
 - **`node.startup=manual`**: ノード再起動後の自動ログインはさせない。再起動後は kubelet が改めて `NodeStageVolume` を呼ぶため、そこで再ログインする。
 - フォーマットとマウントは `k8s.io/mount-utils` (`SafeFormatAndMount`, `ResizeFs`) を使う。
 - `iscsiadm` の呼び出しは自前の薄いラッパー (`internal/iscsi`) で行う。必要なコマンドは 6 種程度と少なく、csi-lib-iscsi にはタグ付きリリースがないため依存しない。
@@ -308,7 +311,9 @@ service AgentService {
   rpc DeleteVolume(DeleteVolumeRequest) returns (DeleteVolumeResponse);
   rpc AllowInitiator(AllowInitiatorRequest) returns (AllowInitiatorResponse); // exclusive 指定で他 IQN があれば拒否
   rpc DenyInitiator(DenyInitiatorRequest) returns (DenyInitiatorResponse);
-  // M3 で追加: ExpandVolume, ListVolumes, GetCapacity
+  rpc ExpandVolume(ExpandVolumeRequest) returns (ExpandVolumeResponse);       // M3。縮小はしない
+  rpc ListVolumes(ListVolumesRequest) returns (ListVolumesResponse);          // M3。作成済みのボリュームだけ
+  rpc GetCapacity(GetCapacityRequest) returns (GetCapacityResponse);          // M3。プールの空き容量と容量の上限・下限
 }
 
 message Volume {
@@ -382,7 +387,15 @@ message Volume {
 
 **ExpandVolume**
 
-`Resize-IscsiVirtualDisk -SizeBytes`。現在のサイズが要求以上なら何もしない。縮小は拒否する。
+要求を MiB 単位に切り上げ（上限を超えれば `OUT_OF_RANGE`）、現在のサイズが要求以上なら何もせず現在の状態を返す。小さい要求も同じ扱いにし、縮小はしない（CSI の `ControllerExpandVolume` は縮小を求めないため、エラーにするより冪等性を優先した）。そうでなければ `Resize-IscsiVirtualDisk -SizeBytes`。
+
+**ListVolumes**
+
+`Get-IscsiServerTarget` と `Get-IscsiVirtualDisk` を 1 回ずつ取得して突き合わせる。管理メタデータがあり、LUN 0 に設定済みプールの `<volumeName>.vhdx` だけをマップし、その仮想ディスクの所有者が一致するものをボリュームとして返す。作成途中のもの（ターゲットやマッピングがない）は含めない。
+
+**GetCapacity**
+
+プールのディレクトリを含むドライブの空き容量（`DriveInfo.AvailableFreeSpace`）を返す。プールが別ボリュームをマウントしたフォルダの場合は、マウント先ではなくドライブの値になる（V16）。
 
 ### 7.4 並行制御と長時間操作
 
@@ -419,6 +432,9 @@ limits:
 log:
   file: 'C:\ProgramData\csi-winsrv-iscsi\agent.log'   # サービス実行時は標準エラーが失われるため
   level: info
+metrics:                         # M3。省略時はメトリクスを公開しない
+  listen: "0.0.0.0:9820"         # 平文 HTTP の /metrics
+  refreshInterval: 1m            # ボリューム数と空き容量を Target Server から読み直す間隔
 ```
 
 全項目と既定値は [deploy/agent/agent.example.yaml](../deploy/agent/agent.example.yaml) を参照。未知のキーはエラーにする（綴り間違いが既定値に化けるのを防ぐため）。プールのディレクトリは Agent 専用とし、起動時に作成する。
@@ -445,7 +461,7 @@ log:
 | Windows Server 再起動 | iSCSI セッションが切断される。open-iscsi が再接続を試み、`replacement_timeout`（既定 120 秒）を超えると I/O エラーとなりファイルシステムが読み取り専用になりうる。ターゲット構成は永続化されているため、復帰後は再接続できる。計画停止時は事前に Pod を退避する運用とする |
 | Node Plugin 再起動 | iSCSI セッションとマウントはホスト側に残るため影響なし |
 | ノード障害 | VolumeAttachment が削除されると `ControllerUnpublish` により ACL から IQN が外れる。既存セッションが即座に切断されるかは要検証（[§16.1](#161-要実機検証事項) V2）。切断されない場合はターゲットの無効化→有効化でセッションを強制切断する |
-| 作成・削除の途中失敗 | ensure 方式のためリトライで収束する。PVC が先に消えた等でリトライされない孤児リソースは、`ListVolumes` と PV 一覧の突き合わせで検出する（ツール化は M3 以降） |
+| 作成・削除の途中失敗 | ensure 方式のためリトライで収束する。PVC が先に消えた等でリトライされない孤児リソースは、`csi-winsrv-iscsi orphans` で検出する（M3）。`kubectl get pv -o json` の出力と各 Agent の `ListVolumes` を突き合わせ、PV から参照されないボリュームと、ボリュームが見つからない PV を表示する。Kubernetes API は呼ばず（Controller を CO 非依存に保つため）、削除もしない（判断は管理者に委ねる）。作成途中で止まったリソースは `ListVolumes` に現れないため対象外 |
 
 ## 10. デプロイ
 
@@ -479,8 +495,11 @@ M2 で実装したマニフェストは [deploy/kubernetes](../deploy/kubernetes
 | external-attacher | v4.13.1 |
 | node-driver-registrar | v2.18.1 |
 | livenessprobe | v2.20.1 |
+| external-resizer | v2.3.1（M3 で追加） |
 
-Node Plugin は `hostNetwork` で動くため、ヘルスチェックのポートは他の CSI ドライバと衝突しにくい 9818（livenessprobe）と 9819（node-driver-registrar）にする。
+Node Plugin は `hostNetwork` で動くため、ヘルスチェックのポートは他の CSI ドライバと衝突しにくい 9818（livenessprobe）と 9819（node-driver-registrar）にする。メトリクスは Controller が 9810、Node Plugin が 9817（`--metrics-address`）。
+
+external-provisioner のストレージ容量追跡（`--enable-capacity`）は有効にしていない。`GetCapacity` は実装済みだが、追跡には CSIStorageCapacity などの RBAC が追加で要り、`volumeBindingMode: Immediate` では使われないため。
 
 **ノードの前提条件**: open-iscsi がインストールされ `iscsid` が起動していること、IQN が一意であること。
 
@@ -503,6 +522,8 @@ internal/
   iqn/                       # iSCSI 名の検証（Controller と Agent で共用）
   keylock/                   # ボリューム単位の TryLock（Controller、Node、Agent で共用）
   requestid/                 # リクエスト ID の受け渡し
+  metrics/                   # Prometheus のレジストリ、gRPC メトリクス、/metrics の HTTP サーバー（共用）
+  orphans/                   # 孤児ボリュームの検出（orphans サブコマンド）
   agent/
     server/                  # gRPC サーバー、ロック、長時間操作の管理
     targetserver/            # Client インターフェース（プリミティブ操作）
@@ -510,12 +531,14 @@ internal/
       fake/                  #   インメモリ実装
     volume/                  # ensure 方式のボリューム操作（プリミティブの組み立て）
     config/                  # 設定ファイルの読み込みと検証
+    agentmetrics/            # Agent 固有のメトリクス（PowerShell の所要時間、ボリューム数、空き容量）
     app/                     # 配線とコマンドライン
     winsvc/                  # Windows サービス連携（build tag: windows）
   iscsi/                     # iscsiadm ラッパーと、その fake
   mtls/                      # 証明書を再読み込みする mTLS 設定
   volumeid/                  # volume_id / volumeName の生成と解析
 deploy/                      # kustomize マニフェスト
+test/e2e/                    # 外部ストレージ E2E スイート用の testdriver 定義
 build/                       # GoReleaser が使う Dockerfile（Controller 用と Node Plugin 用）
 .goreleaser.yaml             # 配布物のビルド設定
 README.md                    # 概要と導入の入口（英語。日本語版は README_ja.md）
@@ -560,7 +583,10 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 ## 13. 可観測性
 
 - ログ: 全コンポーネントで `log/slog` による構造化ログ。CSI リクエストごとに `volume_id` と操作名を付与し、Controller → Agent 間は gRPC メタデータでリクエスト ID を引き回す。
-- メトリクス（M3）: Controller / Node は Prometheus 形式で CSI 操作の件数と所要時間を公開。Agent は cmdlet の実行時間、ボリューム数、プール空き容量を公開。
+- メトリクス（M3）: Prometheus 形式。グローバルなレジストリは使わず、起動時に作ったものを注入する。
+  - Controller / Node（`--metrics-address`）と Agent（`metrics.listen`）: `csi_winsrv_iscsi_<controller|node|agent>_grpc_requests_total{method,code}` と `..._grpc_request_duration_seconds{method}`、Go ランタイムとプロセスのメトリクス。
+  - Agent のみ: `csi_winsrv_iscsi_agent_powershell_operation_duration_seconds{operation,result}`（`result` は `ok`、スクリプトの失敗コード、`error`）、`..._agent_volumes{pool}`、`..._agent_pool_available_bytes{pool}`、`..._agent_inventory_refresh_errors_total`、`..._agent_inventory_last_refresh_timestamp_seconds`。ボリューム数と空き容量は scrape のたびに PowerShell を起動しないよう、`metrics.refreshInterval` ごとに読み直す。
+  - Agent の `/metrics` は平文 HTTP で認証もないため、ファイアウォールで Prometheus からの接続だけを許可する。
 - ヘルスチェック: CSI `Probe` は常に Ready を返す軽い処理にする。サイドカーが頻繁に呼ぶため、Agent への到達性はそれぞれの操作の `UNAVAILABLE` で表す。
 
 ## 14. マイルストーン
@@ -570,7 +596,7 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 | **M0** | 実機検証（[§16.1](#161-要実機検証事項)）と未決事項の確定 | 設計の前提が確認され、本ドキュメントが更新されている |
 | **M1** | Agent: proto 定義、`fake` / `powershell` バックエンド、Create / Delete / Get / Allow / Deny、mTLS、Windows サービス化 | Windows Server 上で結合テストが通る（実装済み。2026-12-03 に実機で結合テスト通過） |
 | **M2** | Controller と Node Plugin の基本機能、マニフェスト | PVC 作成 → Pod からマウント → 削除が通り、csi-sanity が通る（実装済み。csi-sanity はフェイクの iSCSI とマウンタ、実際の Agent 実装 + フェイクの Target Server で通過。2026-12-04 に実クラスタで動作確認済み） |
-| **M3** | ボリューム拡張、raw ブロック、`GetCapacity`、メトリクス、孤児検出 | 外部ストレージ E2E の該当スイートが通る |
+| **M3** | ボリューム拡張、raw ブロック、`GetCapacity`、メトリクス、孤児検出 | 外部ストレージ E2E の該当スイートが通る（実装済み。csi-sanity は通過。E2E は [test/e2e/testdriver.yaml](../test/e2e/testdriver.yaml) で実クラスタでの実行が残っている） |
 | **M4** | CHAP、スナップショット／クローン、マルチパス（優先度は要相談） | — |
 
 ## 15. 検討した代替案
@@ -607,6 +633,8 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 | V12 | `-EncodedCommand` 実行時に標準入力からパラメータを読めるか（`[Console]::In.ReadToEnd()`） | PowerShell バックエンドのパラメータ受け渡し |
 | V13 | 既存のノードレコードに `iscsiadm -o new` を実行したときの終了コード（15 を想定） | `internal/iscsi` の冪等性 |
 | V14 | IPv6 ポータルでログインしたときの `/dev/disk/by-path` のリンク名（`ip-[addr]:port-…` を想定） | Node Plugin のデバイス特定 |
+| V15 | セッションのある仮想ディスクを `Resize-IscsiVirtualDisk` で拡張できるか（動的・固定それぞれ） | `VolumeExpansion.ONLINE` の広告。できなければ `OFFLINE` に変える |
+| V16 | `DriveInfo.AvailableFreeSpace` がプールのあるボリュームの空き容量を表すか（マウントポイントのフォルダの場合を含む） | `GetCapacity` とメトリクスの値 |
 
 実機での確認結果（2026-12-03、1 台で結合テストを実行）:
 
@@ -615,7 +643,7 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 - V12: 読める。
 - VHDX は iSCSI Target サービスが SYSTEM 所有で作るため、昇格していないシェルでは作成はできても `Remove-Item` が拒否される。LocalSystem で動く Agent では問題にならない。結合テストは昇格していなければ最初に失敗させる。
 
-V1、V11、V12 は `internal/agent/targetserver/powershell/integration_test.go`（`-tags integration`、Windows 上で `CSI_WINSRV_ISCSI_TEST_DIR` を指定して実行）で確認できる。
+V1、V11、V12（M3 からは拡張・一覧・空き容量の取得も）は `internal/agent/targetserver/powershell/integration_test.go`（`-tags integration`、Windows 上で `CSI_WINSRV_ISCSI_TEST_DIR` を指定して実行）で確認できる。
 
 ### 16.2 未決事項
 

@@ -84,6 +84,7 @@ log:
   - The first pool is the default. The StorageClass parameter `pool` selects another one.
   - **Do not rename a pool**, because the pool name is part of the volume ID.
 - **`log.file`** is required when running as a service, because the service's standard error is discarded.
+- **`metrics`** is optional; see [Metrics](#metrics).
 
 ## 5. Check it in the foreground
 
@@ -138,6 +139,31 @@ v1 does not use CHAP and relies on IQN-based access control alone. iSCSI traffic
 | Remove | `Stop-Service csi-winsrv-iscsi-agent` → `csi-winsrv-iscsi-agent.exe uninstall` |
 
 The agent only touches targets and virtual disks it created (their description starts with the marker `csi-winsrv-iscsi/v1`). Other iSCSI targets on the same Windows Server are left alone.
+
+## Metrics
+
+Set `metrics.listen` to serve Prometheus metrics over plain HTTP at `/metrics`. The endpoint has no authentication, so accept it only from Prometheus in the firewall.
+
+```yaml
+metrics:
+  listen: "0.0.0.0:9820"
+  refreshInterval: 1m
+```
+
+```powershell
+New-NetFirewallRule -DisplayName 'csi-winsrv-iscsi agent metrics' -Direction Inbound -Protocol TCP -LocalPort 9820 -RemoteAddress <Prometheus address> -Action Allow
+```
+
+| Metric | Description |
+|---|---|
+| `csi_winsrv_iscsi_agent_grpc_requests_total`, `csi_winsrv_iscsi_agent_grpc_request_duration_seconds` | Agent API calls by method (and status code) |
+| `csi_winsrv_iscsi_agent_powershell_operation_duration_seconds` | Duration of PowerShell operations by operation and result (`ok`, a failure code such as `NotFound`, or `error`) |
+| `csi_winsrv_iscsi_agent_volumes` | Volumes per pool |
+| `csi_winsrv_iscsi_agent_pool_available_bytes` | Free space of the drive that holds each pool |
+| `csi_winsrv_iscsi_agent_inventory_refresh_errors_total`, `csi_winsrv_iscsi_agent_inventory_last_refresh_timestamp_seconds` | Failures and the last success of reading the two metrics above |
+
+- **Refresh interval**: the volume count and the free space are read from the iSCSI Target Server every `refreshInterval` (default 1 minute), not on every scrape, because each read starts PowerShell.
+- **Free space**: it is the free space of the drive (such as `D:\`). A pool in a folder where another volume is mounted reports the drive's value, not the mounted volume's.
 
 ## Troubleshooting
 
