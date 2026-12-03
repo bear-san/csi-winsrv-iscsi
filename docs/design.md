@@ -484,7 +484,7 @@ Node Plugin は `hostNetwork` で動くため、ヘルスチェックのポー�
 
 **ノードの前提条件**: open-iscsi がインストールされ `iscsid` が起動していること、IQN が一意であること。
 
-**Windows Server 側**: iSCSI Target Server 役割の追加 → Agent バイナリと設定・証明書の配置 → `csi-winsrv-iscsi-agent.exe install` → ファイアウォールで Agent ポート（Controller からのみ）と 3260/tcp（ノードからのみ）を許可。手順の詳細は [setup-windows.md](setup-windows.md)。Kubernetes 側の手順は [setup-kubernetes.md](setup-kubernetes.md)。
+**Windows Server 側**: iSCSI Target Server 役割の追加 → Agent バイナリと設定・証明書の配置 → `csi-winsrv-iscsi-agent.exe install` → ファイアウォールで Agent ポート（Controller からのみ）と 3260/tcp（ノードからのみ）を許可。手順の詳細は [setup-windows_ja.md](setup-windows_ja.md)。Kubernetes 側の手順は [setup-kubernetes_ja.md](setup-kubernetes_ja.md)。
 
 ## 11. リポジトリ構成
 
@@ -518,10 +518,11 @@ internal/
 deploy/                      # kustomize マニフェスト
 build/                       # GoReleaser が使う Dockerfile（Controller 用と Node Plugin 用）
 .goreleaser.yaml             # 配布物のビルド設定
+README.md                    # 概要と導入の入口（英語。日本語版は README_ja.md）
 docs/
   design.md                  # 本ドキュメント
-  setup-windows.md           # Windows Server 側（Agent）の導入手順
-  setup-kubernetes.md        # Kubernetes 側（Controller、Node Plugin）の導入手順
+  setup-windows.md           # Windows Server 側（Agent）の導入手順（英語。日本語版は setup-windows_ja.md）
+  setup-kubernetes.md        # Kubernetes 側（Controller、Node Plugin）の導入手順（英語。日本語版は setup-kubernetes_ja.md）
 .golangci.yml                # golden config ベースの lint / フォーマット設定
 Makefile                     # generate / fmt / lint / test / build
 ```

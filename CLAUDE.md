@@ -3,6 +3,7 @@
 Windows Server の iSCSI Target Server をバックエンドとする CSI ドライバ。Controller / Node Plugin（Linux、Kubernetes 上）と Agent（Windows サービス）の 3 コンポーネントを Go で実装する。
 
 - 設計の正本は [docs/design.md](docs/design.md)。実装前に該当箇所を読み、設計を変える変更では同じ変更の中で Design Doc も更新する。
+- README とセットアップガイド（`docs/setup-*.md`）は英語で書き、日本語訳を `*_ja.md` に置く。どちらかを変えたら、同じ変更でもう一方も更新する。Design Doc と CLAUDE.md は日本語のみ。
 - Design Doc §16.1 の「要実機検証事項」は未確認の前提。挙動を決め打ちせず、依存するコードには該当する番号（V1 など）を理由としてコメントに残す。
 
 ## 必須ルール

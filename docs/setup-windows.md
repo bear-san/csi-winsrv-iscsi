@@ -1,56 +1,58 @@
-# Windows Server のセットアップ
+# Windows Server setup
 
-Agent（`csi-winsrv-iscsi-agent`）を Windows Server に導入し、Windows サービスとして起動する手順。Kubernetes 側の手順は [setup-kubernetes.md](setup-kubernetes.md)。設計の背景は [design.md](design.md) の §7 と §10 を参照。
+English | [日本語](setup-windows_ja.md)
 
-PowerShell のコマンドは、すべて**管理者として起動した PowerShell** で実行する。
+This guide installs the agent (`csi-winsrv-iscsi-agent`) on Windows Server and runs it as a Windows service. For the Kubernetes side, see [setup-kubernetes.md](setup-kubernetes.md). The design background is in §7 and §10 of the [design document](design.md) (Japanese).
 
-## 1. iSCSI Target Server の役割を追加する
+Run every PowerShell command in **PowerShell started as Administrator**.
+
+## 1. Add the iSCSI Target Server role
 
 ```powershell
 Install-WindowsFeature FS-iSCSITarget-Server
 ```
 
-## 2. Agent を配置する
+## 2. Place the agent
 
-[GitHub Releases](https://github.com/bear-san/csi-winsrv-iscsi/releases) から `csi-winsrv-iscsi-agent_<version>_windows_amd64.zip` を取得する。zip には `csi-winsrv-iscsi-agent.exe` と、設定例の `agent.example.yaml` が入っている。
+Download `csi-winsrv-iscsi-agent_<version>_windows_amd64.zip` from [GitHub Releases](https://github.com/bear-san/csi-winsrv-iscsi/releases). The zip contains `csi-winsrv-iscsi-agent.exe` and an example configuration, `agent.example.yaml`.
 
-リリース前の版を試すときは、リポジトリで以下のどちらかを実行してビルドする。
+To try an unreleased version, build it in the repository with one of the following:
 
-- `make build-agent`: `bin/csi-winsrv-iscsi-agent.exe` だけを作る。
-- `make snapshot`: リリースと同じ zip を `dist/` に作る。
+- `make build-agent`: builds only `bin/csi-winsrv-iscsi-agent.exe`.
+- `make snapshot`: builds the same zip as a release into `dist/`.
 
-配置先は任意。以下では次の場所を前提とする。
+You can place the files anywhere. This guide assumes these locations:
 
-| 用途 | パス |
+| Purpose | Path |
 |---|---|
-| 実行ファイル | `C:\Program Files\csi-winsrv-iscsi\csi-winsrv-iscsi-agent.exe` |
-| 設定ファイル | `C:\ProgramData\csi-winsrv-iscsi\agent.yaml`（`--config` を省略したときの既定値） |
-| 証明書 | `C:\ProgramData\csi-winsrv-iscsi\tls\` |
-| ログ | `C:\ProgramData\csi-winsrv-iscsi\agent.log` |
+| Executable | `C:\Program Files\csi-winsrv-iscsi\csi-winsrv-iscsi-agent.exe` |
+| Configuration | `C:\ProgramData\csi-winsrv-iscsi\agent.yaml` (the default when `--config` is omitted) |
+| Certificates | `C:\ProgramData\csi-winsrv-iscsi\tls\` |
+| Log | `C:\ProgramData\csi-winsrv-iscsi\agent.log` |
 
 ```powershell
 New-Item -ItemType Directory -Force 'C:\Program Files\csi-winsrv-iscsi', 'C:\ProgramData\csi-winsrv-iscsi\tls'
 Copy-Item .\csi-winsrv-iscsi-agent.exe 'C:\Program Files\csi-winsrv-iscsi\'
 ```
 
-Agent は LocalSystem で動き、Windows Server の管理者権限で iSCSI Target Server を操作する。`C:\ProgramData\csi-winsrv-iscsi` の書き込み権限は Administrators と SYSTEM に限ること。
+The agent runs as LocalSystem and manages the iSCSI Target Server with administrator rights. Allow only Administrators and SYSTEM to write to `C:\ProgramData\csi-winsrv-iscsi`.
 
-## 3. 証明書を配置する
+## 3. Place the certificates
 
-Controller と Agent の間の通信には mTLS が必須で、平文では接続できない。次の 3 ファイルを `C:\ProgramData\csi-winsrv-iscsi\tls\` に置く。
+The controller and the agent always communicate over mutual TLS; there is no plaintext mode. Put these three files in `C:\ProgramData\csi-winsrv-iscsi\tls\`:
 
-| ファイル | 内容 |
+| File | Contents |
 |---|---|
-| `server.crt`, `server.key` | Agent のサーバー証明書と秘密鍵（PEM）。DNS SAN または IP SAN に、Controller が接続に使う名前を含める（Controller 設定の `serverName`。省略時は `endpoint` のホスト部） |
-| `ca.crt` | Controller のクライアント証明書を発行した CA（PEM） |
+| `server.crt`, `server.key` | The agent's server certificate and private key (PEM). A DNS or IP SAN must contain the name the controller connects with (`serverName` in the controller configuration, or the host part of `endpoint` when it is omitted) |
+| `ca.crt` | The CA that issued the controller's client certificate (PEM) |
 
-- Controller 側は、Agent のサーバー証明書を発行した CA を `caFile` に設定する。両方に同じ CA を使ってもよい。
-- Controller のクライアント証明書の DNS SAN（または URI SAN）は、次の手順の `allowedClientNames` に一致していなければならない。Common Name は見ない。
-- **ローテーション**: 証明書と鍵はハンドシェイクのたびに読み直すため、ファイルを置き換えるだけで次の接続から反映される。読み込みに失敗した場合は、直前に読めたものを使い続ける。
+- The controller sets `caFile` to the CA that issued the agent's server certificate. Both sides may use the same CA.
+- A DNS SAN (or URI SAN) of the controller's client certificate must match `allowedClientNames` in the next step. The Common Name is not checked.
+- **Rotation**: certificates and keys are read again on every handshake, so replacing the files takes effect for the next connection. If reading fails, the last files that loaded keep being used.
 
-## 4. 設定ファイルを作る
+## 4. Write the configuration
 
-`agent.example.yaml` を `C:\ProgramData\csi-winsrv-iscsi\agent.yaml` にコピーして編集する。全項目と既定値は [deploy/agent/agent.example.yaml](../deploy/agent/agent.example.yaml) を参照。
+Copy `agent.example.yaml` to `C:\ProgramData\csi-winsrv-iscsi\agent.yaml` and edit it. See [deploy/agent/agent.example.yaml](../deploy/agent/agent.example.yaml) for every key and its default.
 
 ```yaml
 listen: "0.0.0.0:9443"
@@ -72,35 +74,35 @@ log:
   level: info
 ```
 
-- **未知のキーはエラー**になる。綴りを間違えたキーが黙って既定値に置き換わるのを防ぐため。
-- **`iscsi.portals`** には、Kubernetes のノードから届く IP アドレスとポートを書く。
-  - IP アドレスで書くこと（ノードは `/dev/disk/by-path` のリンク名でデバイスを探し、そこには IP アドレスが入るため）。
-  - 省略すると iSCSI Target Server の有効なポータルを自動検出する。ループバックとリンクローカルのアドレスは除く。
-- **`pools`** は VHDX を置くディレクトリで、Agent 専用にする。
-  - 起動時に作成される。
-  - NTFS か ReFS のローカルボリュームに置く（ネットワークパスは不可）。
-  - 先頭のプールが既定のプールになる。StorageClass の `pool` パラメータでほかのプールを選べる。
-  - **名前は変えないこと**。プール名は volume_id に埋め込まれるため。
-- **`log.file`** はサービスとして動かすときは必須（サービスの標準エラー出力は捨てられるため）。
+- **Unknown keys are errors**, so that a misspelled key does not silently fall back to a default.
+- **`iscsi.portals`** lists the IP addresses and ports that Kubernetes nodes can reach.
+  - Use IP addresses. Nodes find the device by its `/dev/disk/by-path` link, whose name contains the IP address.
+  - When omitted, the enabled portals of the iSCSI Target Server are detected, excluding loopback and link-local addresses.
+- **`pools`** are directories for VHDX files, dedicated to the agent.
+  - They are created at startup.
+  - They must be on a local NTFS or ReFS volume (network paths are not supported).
+  - The first pool is the default. The StorageClass parameter `pool` selects another one.
+  - **Do not rename a pool**, because the pool name is part of the volume ID.
+- **`log.file`** is required when running as a service, because the service's standard error is discarded.
 
-## 5. フォアグラウンドで動作を確認する
+## 5. Check it in the foreground
 
-サービスとして登録する前に、手動で起動して設定を確かめる。
+Before registering the service, start the agent by hand to check the configuration.
 
 ```powershell
 & 'C:\Program Files\csi-winsrv-iscsi\csi-winsrv-iscsi-agent.exe' run --config C:\ProgramData\csi-winsrv-iscsi\agent.yaml
 ```
 
-起動時に次を確認し、どれかに失敗するとエラーを表示して終了する。
+At startup the agent checks the following, and exits with an error if any check fails:
 
-1. 設定ファイルが正しいこと
-2. iSCSI Target Server の役割が入っていて、`WinTarget` サービスが動いていること
-3. ポータルが決まること
-4. 証明書を読めること
+1. The configuration is valid.
+2. The iSCSI Target Server role is installed and the `WinTarget` service is running.
+3. The portals can be determined.
+4. The certificates can be read.
 
-ログに `agent started` と出れば成功。`Ctrl+C` で止める。
+`agent started` in the log means success. Stop it with `Ctrl+C`.
 
-## 6. サービスとして登録・起動する
+## 6. Register and start the service
 
 ```powershell
 & 'C:\Program Files\csi-winsrv-iscsi\csi-winsrv-iscsi-agent.exe' install --config C:\ProgramData\csi-winsrv-iscsi\agent.yaml
@@ -108,41 +110,41 @@ Start-Service csi-winsrv-iscsi-agent
 Get-Service csi-winsrv-iscsi-agent
 ```
 
-- **登録前の検証**: `install` は設定ファイルを検証してから登録する。誤りがあれば登録しない。
-- **登録内容**: サービス名は `csi-winsrv-iscsi-agent`。LocalSystem で動き、OS の起動時に自動で開始する。
-- **自動再起動**: 異常終了したときは 10 秒後に再起動する。失敗回数は 24 時間でリセットする。
-- **記録先**: 起動と停止はイベントログ（Application、ソース名 `csi-winsrv-iscsi-agent`）にも記録される。詳細なログは `log.file` に出る。
-- **パスの保存**: 登録時の `--config` のパスは絶対パスに変換して保存される。設定ファイルを移動したら登録し直す。
+- **Validation**: `install` validates the configuration first and does not register the service if it is invalid.
+- **Registration**: the service is named `csi-winsrv-iscsi-agent`, runs as LocalSystem, and starts automatically with the OS.
+- **Automatic restart**: after a crash it restarts in 10 seconds. The failure count resets after 24 hours.
+- **Where it logs**: starts and stops are also written to the event log (Application, source `csi-winsrv-iscsi-agent`). Detailed logs go to `log.file`.
+- **Configuration path**: the `--config` path is stored as an absolute path. Register the service again if you move the configuration file.
 
-## 7. ファイアウォールを設定する
+## 7. Configure the firewall
 
-Agent のポートは Controller からだけ、iSCSI のポートは Kubernetes のノードからだけ受け付ける。
+Accept the agent port only from the controller, and the iSCSI port only from Kubernetes nodes.
 
 ```powershell
-New-NetFirewallRule -DisplayName 'csi-winsrv-iscsi agent' -Direction Inbound -Protocol TCP -LocalPort 9443 -RemoteAddress <Controller の送信元> -Action Allow
-New-NetFirewallRule -DisplayName 'iSCSI target (csi-winsrv-iscsi)' -Direction Inbound -Protocol TCP -LocalPort 3260 -RemoteAddress <ノードのアドレス範囲> -Action Allow
+New-NetFirewallRule -DisplayName 'csi-winsrv-iscsi agent' -Direction Inbound -Protocol TCP -LocalPort 9443 -RemoteAddress <controller source addresses> -Action Allow
+New-NetFirewallRule -DisplayName 'iSCSI target (csi-winsrv-iscsi)' -Direction Inbound -Protocol TCP -LocalPort 3260 -RemoteAddress <node address range> -Action Allow
 ```
 
-v1 は CHAP を使わず、IQN によるアクセス制御だけに頼る。そのため iSCSI の通信は、ストレージ用に分離したネットワークに限ることを前提とする（[design.md](design.md) §8）。
+v1 does not use CHAP and relies on IQN-based access control alone. iSCSI traffic is therefore expected to stay on a dedicated storage network (design document §8).
 
-## 運用
+## Operations
 
-| 操作 | 方法 |
+| Task | How |
 |---|---|
-| バージョンの確認 | `csi-winsrv-iscsi-agent.exe version` |
-| 設定の変更 | `agent.yaml` を編集して `Restart-Service csi-winsrv-iscsi-agent`。停止時は実行中の操作の完了を最大 30 秒待つ |
-| 証明書の更新 | ファイルを置き換えるだけでよい（再起動は不要） |
-| 更新（アップグレード） | `Stop-Service csi-winsrv-iscsi-agent` → exe を置き換え → `Start-Service csi-winsrv-iscsi-agent` |
-| 削除 | `Stop-Service csi-winsrv-iscsi-agent` → `csi-winsrv-iscsi-agent.exe uninstall` |
+| Show the version | `csi-winsrv-iscsi-agent.exe version` |
+| Change the configuration | Edit `agent.yaml` and run `Restart-Service csi-winsrv-iscsi-agent`. On stop, the agent waits up to 30 seconds for operations in progress |
+| Renew certificates | Replace the files; no restart is needed |
+| Upgrade | `Stop-Service csi-winsrv-iscsi-agent` → replace the exe → `Start-Service csi-winsrv-iscsi-agent` |
+| Remove | `Stop-Service csi-winsrv-iscsi-agent` → `csi-winsrv-iscsi-agent.exe uninstall` |
 
-Agent は自分が作ったターゲットと仮想ディスクだけを操作する（説明欄に `csi-winsrv-iscsi/v1` で始まる目印を付けている）。同じ Windows Server 上のほかの iSCSI ターゲットには触れない。
+The agent only touches targets and virtual disks it created (their description starts with the marker `csi-winsrv-iscsi/v1`). Other iSCSI targets on the same Windows Server are left alone.
 
-## トラブルシューティング
+## Troubleshooting
 
-| 症状 | 確認すること |
+| Symptom | What to check |
 |---|---|
-| Controller の操作が `UNAVAILABLE` になる | サービスが起動しているか。ファイアウォールでポート 9443 が開いているか。サーバー証明書の SAN と Controller 設定の `serverName` が一致しているか |
-| 接続はできるが拒否される | Controller のクライアント証明書の DNS SAN / URI SAN が `allowedClientNames` にあるか。`ca.crt` がその証明書を発行した CA か |
-| 起動時に `WinTarget service is Stopped` と出る | `Start-Service WinTarget` で iSCSI Target サービスを起動する |
-| サービスがすぐ止まる | イベントログの Application と `log.file` のエラー。`run` サブコマンドでフォアグラウンドで起動し、表示されるエラーを確認する |
-| ノードからログインできない | ポート 3260 が開いているか。`iscsi.portals` がノードから届く IP アドレスか |
+| Controller operations fail with `UNAVAILABLE` | Whether the service is running, port 9443 is open in the firewall, and the server certificate's SAN matches `serverName` in the controller configuration |
+| Connections are rejected | Whether a DNS SAN / URI SAN of the controller's client certificate is in `allowedClientNames`, and `ca.crt` is the CA that issued it |
+| `WinTarget service is Stopped` at startup | Start the iSCSI Target service with `Start-Service WinTarget` |
+| The service stops right away | The Application event log and errors in `log.file`. Run the agent in the foreground with the `run` subcommand and read the error it prints |
+| Nodes cannot log in | Whether port 3260 is open and `iscsi.portals` contains IP addresses the nodes can reach |

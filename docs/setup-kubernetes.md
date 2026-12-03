@@ -1,41 +1,43 @@
-# Kubernetes 側のセットアップ
+# Kubernetes setup
 
-Controller と Node Plugin を Kubernetes クラスタに導入し、PVC からボリュームを使えるようにするまでの手順。Windows Server 側の Agent は [setup-windows.md](setup-windows.md) の手順で先に起動しておく。設計の背景は [design.md](design.md) の §6 と §10 を参照。
+English | [日本語](setup-kubernetes_ja.md)
 
-## 全体像
+This guide installs the controller and the node plugin in a Kubernetes cluster so that PVCs can use volumes. Start the agent on Windows Server first, following [setup-windows.md](setup-windows.md). The design background is in §6 and §10 of the [design document](design.md) (Japanese).
 
-| コンポーネント | 種類 | イメージ | 役割 |
+## Overview
+
+| Component | Kind | Image | Role |
 |---|---|---|---|
-| Controller | Deployment（2 レプリカ） | `ghcr.io/bear-san/csi-winsrv-iscsi` | Agent を呼び、ボリュームの作成・削除とノードへのアクセス許可を行う |
-| Node Plugin | DaemonSet（全 Linux ノード） | `ghcr.io/bear-san/csi-winsrv-iscsi-node` | iSCSI ログイン、フォーマット、マウントを行う |
+| Controller | Deployment (2 replicas) | `ghcr.io/bear-san/csi-winsrv-iscsi` | Calls the agent to create and delete volumes and to grant nodes access |
+| Node plugin | DaemonSet (every Linux node) | `ghcr.io/bear-san/csi-winsrv-iscsi-node` | Logs in over iSCSI, formats, and mounts |
 
-マニフェストは [deploy/kubernetes](../deploy/kubernetes) にあり、Namespace `csi-winsrv-iscsi` に作られる。CSI ドライバ名は `winsrv-iscsi.csi.in-forest.cloud`。
+The manifests are in [deploy/kubernetes](../deploy/kubernetes) and install into the namespace `csi-winsrv-iscsi`. The CSI driver name is `winsrv-iscsi.csi.in-forest.cloud`.
 
-マニフェストは、イメージタグ `v0.1.0` を参照している。このタグのリリースが公開されるまでは、`make snapshot` で作ったイメージを自分のレジストリに push し、kustomize の `images` でタグを差し替える。
+The manifests reference the image tag `v0.1.0`. Until that release is published, push images built with `make snapshot` to your own registry and replace the tag with kustomize `images`.
 
-用意するものは次のとおり。
+You need to prepare:
 
-1. 各ノードの open-iscsi
-2. Controller 用の証明書
-3. Controller の設定（Secret）
-4. StorageClass
+1. open-iscsi on every node
+2. A certificate for the controller
+3. The controller configuration (a Secret)
+4. A StorageClass
 
-## 1. ノードの前提条件
+## 1. Node prerequisites
 
-Node Plugin は、ホストの `iscsiadm` と `iscsid` をそのまま使う。すべての Linux ノードで以下を満たしておく。
+The node plugin uses the host's `iscsiadm` and `iscsid`. Every Linux node must meet the following.
 
-- **open-iscsi のインストールと `iscsid` の起動**
+- **open-iscsi is installed and `iscsid` is running**
 
   ```bash
   sudo apt-get install -y open-iscsi    # Debian / Ubuntu
-  sudo dnf install -y iscsi-initiator-utils   # RHEL 系
+  sudo dnf install -y iscsi-initiator-utils   # RHEL family
   sudo systemctl enable --now iscsid
   ```
 
-- **イニシエータ名（IQN）がクラスタ内で一意であること**。
-  - Node Plugin は `/etc/iscsi/initiatorname.iscsi` の IQN をそのままノード ID にし、Windows Server 側のアクセス制御にも使う。
-  - VM テンプレートから複製したノードは IQN が重複していることがある。各ノードで値を確認する。
-  - 重複していたら作り直して `iscsid` を再起動する。
+- **The initiator name (IQN) is unique in the cluster.**
+  - The node plugin uses the IQN in `/etc/iscsi/initiatorname.iscsi` as the node ID, and the Windows Server uses it for access control.
+  - Nodes cloned from a VM template may share an IQN. Check the value on each node.
+  - If it is duplicated, generate a new one and restart `iscsid`.
 
   ```bash
   cat /etc/iscsi/initiatorname.iscsi
@@ -43,25 +45,25 @@ Node Plugin は、ホストの `iscsiadm` と `iscsid` をそのまま使う。�
   sudo systemctl restart iscsid
   ```
 
-- **Windows Server への到達性**: ノードから Agent の iSCSI ポータル（既定 3260/tcp）に到達できること。
-- **kubelet のルートディレクトリ**: `/var/lib/kubelet` であること。k0s や MicroK8s など別の場所を使うディストリビューションでは、[node.yaml](../deploy/kubernetes/node.yaml) の hostPath と `--kubelet-registration-path` を書き換える。
-- **ヘルスチェック用ポート**: Node Plugin は `hostNetwork` で動くため、ノードのポート 9818 と 9819 を使う。ほかのプロセスが使っていないこと。
+- **Windows Server is reachable**: nodes can reach the agent's iSCSI portals (3260/tcp by default).
+- **kubelet root directory**: it is `/var/lib/kubelet`. On distributions that use another location, such as k0s or MicroK8s, change the hostPath volumes and `--kubelet-registration-path` in [node.yaml](../deploy/kubernetes/node.yaml).
+- **Health check ports**: the node plugin runs with `hostNetwork` and uses ports 9818 and 9819 on the node. Nothing else may use them.
 
-## 2. 証明書を用意する
+## 2. Prepare the certificate
 
-Controller は Agent に mTLS で接続する。次の 3 つを Secret `csi-winsrv-iscsi-controller-tls` に入れる。
+The controller connects to the agent over mutual TLS. Put these three keys in the Secret `csi-winsrv-iscsi-controller-tls`:
 
-| キー | 内容 |
+| Key | Contents |
 |---|---|
-| `tls.crt`, `tls.key` | Controller のクライアント証明書と秘密鍵。DNS SAN（または URI SAN）に、Agent の `allowedClientNames` にある名前を入れる |
-| `ca.crt` | Agent のサーバー証明書を発行した CA |
+| `tls.crt`, `tls.key` | The controller's client certificate and private key. A DNS SAN (or URI SAN) must contain a name listed in the agent's `allowedClientNames` |
+| `ca.crt` | The CA that issued the agent's server certificate |
 
-- Agent 側の `tls.clientCAFile` には、Controller のクライアント証明書を発行した CA を置く。
-- 両方を同じプライベート CA で発行すると、管理がもっとも簡単になる。
+- The agent's `tls.clientCAFile` holds the CA that issued the controller's client certificate.
+- Issuing both from the same private CA is the simplest to manage.
 
-### cert-manager で発行する場合
+### With cert-manager
 
-プライベート CA の `Issuer`（または `ClusterIssuer`）がある前提で、次のように発行する。CA Issuer が作る Secret には `ca.crt` も入るため、Agent のサーバー証明書を同じ CA で発行していれば、そのまま使える。
+Given an `Issuer` (or `ClusterIssuer`) for your private CA, issue the certificate as below. The Secret a CA issuer creates also contains `ca.crt`, which works as is when the agent's server certificate comes from the same CA.
 
 ```yaml
 apiVersion: cert-manager.io/v1
@@ -73,20 +75,20 @@ spec:
   secretName: csi-winsrv-iscsi-controller-tls
   commonName: csi-winsrv-iscsi-controller
   dnsNames:
-    - csi-winsrv-iscsi-controller   # Agent の allowedClientNames に書く名前
+    - csi-winsrv-iscsi-controller   # the name in the agent's allowedClientNames
   usages:
     - client auth
   duration: 2160h
   renewBefore: 360h
   issuerRef:
     kind: ClusterIssuer
-    name: <プライベート CA の Issuer>
+    name: <issuer of your private CA>
 ```
 
-- **更新時の再起動は不要**: Secret はディレクトリとしてマウントしており、Controller はクライアント証明書をハンドシェイクのたびに読み直す。そのため、cert-manager が証明書を更新しても再起動は要らない。
-- **CA を入れ替えるときは再起動が必要**: CA だけは起動時に 1 回しか読まない。入れ替えたら Controller を再起動する。
+- **Renewal needs no restart**: the Secret is mounted as a directory and the controller reads the client certificate again on every handshake.
+- **Replacing the CA needs a restart**: the CA is read only once at startup, so restart the controller after replacing it.
 
-### 手動で作る場合
+### By hand
 
 ```bash
 kubectl create namespace csi-winsrv-iscsi
@@ -94,9 +96,9 @@ kubectl -n csi-winsrv-iscsi create secret generic csi-winsrv-iscsi-controller-tl
   --from-file=ca.crt=ca.crt --from-file=tls.crt=controller.crt --from-file=tls.key=controller.key
 ```
 
-## 3. Controller の設定を作る
+## 3. Write the controller configuration
 
-接続する Agent（backend）を `controller.yaml` に書く。全項目は [deploy/kubernetes/controller-config.example.yaml](../deploy/kubernetes/controller-config.example.yaml) を参照。
+List the agents (backends) in `controller.yaml`. See [deploy/kubernetes/controller-config.example.yaml](../deploy/kubernetes/controller-config.example.yaml) for every key.
 
 ```yaml
 backends:
@@ -110,51 +112,51 @@ backends:
     portals: []
 ```
 
-| 項目 | 説明 |
+| Key | Description |
 |---|---|
-| `name` | backend 名。小文字・数字・ハイフンで 1〜20 文字。StorageClass の `backend` パラメータで参照する。**volume_id に埋め込まれるため、運用開始後に変えてはいけない** |
-| `endpoint` | Agent の `host:port` |
-| `serverName` | Agent のサーバー証明書の SAN にある名前。省略時は `endpoint` のホスト部 |
-| `tls` | 前の手順の Secret のマウント先（`/etc/csi-winsrv-iscsi/tls/`）のまま変えない |
-| `portals` | ノードがログインする iSCSI ポータル（`IP:port`）。空なら Agent が報告する値を使う。Windows Server が複数のネットワークを持ち、ノードから届くアドレスが Agent の自動検出と違う場合に指定する。IP アドレスのみ指定できる |
+| `name` | Backend name: 1 to 20 lowercase letters, digits, or hyphens. The StorageClass parameter `backend` refers to it. **It is part of the volume ID, so never change it once in use** |
+| `endpoint` | `host:port` of the agent |
+| `serverName` | A name in the SAN of the agent's server certificate. Defaults to the host part of `endpoint` |
+| `tls` | Keep the mount path of the Secret from the previous step (`/etc/csi-winsrv-iscsi/tls/`) |
+| `portals` | iSCSI portals (`IP:port`) the nodes log in through. When empty, the portals the agent reports are used. Set them when the Windows Server has several networks and the address nodes can reach differs from what the agent detects. IP addresses only |
 
-- **複数台のとき**: Windows Server が複数台あるときは、`backends` に Agent ごとの項目を並べる。
-- **未知のキー**: 未知のキーはエラーになり、Controller が起動しない。
-- **設定の反映**: 設定ファイルは起動時にだけ読む。変更したら Controller を再起動する。
+- **Several servers**: list one entry per agent under `backends`.
+- **Unknown keys**: they are errors, and the controller does not start.
+- **Applying changes**: the file is read only at startup. Restart the controller after changing it.
 
-Secret として登録する。
+Register it as a Secret:
 
 ```bash
 kubectl -n csi-winsrv-iscsi create secret generic csi-winsrv-iscsi-controller-config \
   --from-file=controller.yaml=controller.yaml
 ```
 
-## 4. ドライバを導入する
+## 4. Install the driver
 
 ```bash
 kubectl apply -k deploy/kubernetes
 ```
 
-作られるもの:
+This creates:
 
-- Namespace `csi-winsrv-iscsi`（Pod Security は `privileged`。Node Plugin が特権コンテナとホストの名前空間を使うため）
-- CSIDriver `winsrv-iscsi.csi.in-forest.cloud`
-- Controller の ServiceAccount と RBAC
-- Controller の Deployment（external-provisioner、external-attacher、livenessprobe を含む）
-- Node Plugin の DaemonSet（node-driver-registrar、livenessprobe を含む）
+- The namespace `csi-winsrv-iscsi` (Pod Security `privileged`, because the node plugin uses privileged containers and host namespaces)
+- The CSIDriver `winsrv-iscsi.csi.in-forest.cloud`
+- The controller's ServiceAccount and RBAC
+- The controller Deployment (with external-provisioner, external-attacher, and livenessprobe)
+- The node plugin DaemonSet (with node-driver-registrar and livenessprobe)
 
-起動を確認する。
+Check that everything started:
 
 ```bash
 kubectl -n csi-winsrv-iscsi get pods
 kubectl get csinode -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.drivers[*].nodeID}{"\n"}{end}'
 ```
 
-各ノードの CSINode に、そのノードの IQN がノード ID として登録されていれば、Node Plugin は正常に動いている。
+The node plugin works when each node's CSINode has the node's IQN as its node ID.
 
-## 5. StorageClass を作る
+## 5. Create a StorageClass
 
-[deploy/kubernetes/storageclass.example.yaml](../deploy/kubernetes/storageclass.example.yaml) をもとに作る。
+Start from [deploy/kubernetes/storageclass.example.yaml](../deploy/kubernetes/storageclass.example.yaml).
 
 ```yaml
 apiVersion: storage.k8s.io/v1
@@ -172,20 +174,20 @@ volumeBindingMode: Immediate
 allowVolumeExpansion: false
 ```
 
-| パラメータ | 必須 | 説明 |
+| Parameter | Required | Description |
 |---|---|---|
-| `backend` | ○ | Controller 設定の backend 名 |
-| `pool` | | Agent 設定のプール名。省略時は Agent の先頭のプール |
-| `vhdType` | | `dynamic`（既定。使った分だけ大きくなる）または `fixed`（作成時に全容量を確保してゼロ埋めするため、作成に時間がかかる） |
-| `csi.storage.k8s.io/fstype` | | `ext4`（既定）または `xfs` |
+| `backend` | Yes | A backend name from the controller configuration |
+| `pool` | | A pool name from the agent configuration. Defaults to the agent's first pool |
+| `vhdType` | | `dynamic` (default; grows as it is used) or `fixed` (allocates and zeroes the whole size at creation, which takes time) |
+| `csi.storage.k8s.io/fstype` | | `ext4` (default) or `xfs` |
 
-- **パラメータの検証**: これ以外のパラメータを書くと、PVC の作成が `InvalidArgument` で失敗する。`csi.storage.k8s.io/` で始まるものは例外で、サイドカーが付けるため無視する。
-- **アクセスモード**: `ReadWriteOnce` だけ使える。`ReadWriteMany`、`ReadOnlyMany` などの複数ノードのモードと、`ReadWriteOncePod` には対応しない。
-- **ボリュームモード**: ファイルシステムのボリュームのみ使える。raw ブロック（`volumeMode: Block`）は未対応。
-- **容量の単位**: 容量は MiB 単位に切り上げる。最小は 4 MiB、指定がなければ 1 GiB。上限は Agent の `limits.maxVolumeSizeBytes`。
-- **拡張**: ボリュームの拡張は未実装（M3）のため、`allowVolumeExpansion` は `false` にしておく。
+- **Parameter validation**: any other parameter makes PVC creation fail with `InvalidArgument`. Parameters starting with `csi.storage.k8s.io/` are the exception; the sidecars add them, so they are ignored.
+- **Access modes**: only `ReadWriteOnce`. Multi-node modes such as `ReadWriteMany` and `ReadOnlyMany`, and `ReadWriteOncePod`, are not supported.
+- **Volume mode**: file system volumes only. Raw block (`volumeMode: Block`) is not supported yet.
+- **Size**: rounded up to a MiB. The minimum is 4 MiB and the default is 1 GiB. The maximum is the agent's `limits.maxVolumeSizeBytes`.
+- **Expansion**: not implemented yet (milestone M3), so keep `allowVolumeExpansion` set to `false`.
 
-## 6. 動作を確認する
+## 6. Check that it works
 
 ```yaml
 apiVersion: v1
@@ -217,24 +219,24 @@ spec:
         claimName: winsrv-iscsi-test
 ```
 
-次のことが確認できれば成功。
+It works when:
 
-- **PVC**: PVC が `Bound` になり、Windows Server 側に `pvc-<uuid>` のターゲットと VHDX ができている。
-- **Pod**: Pod が `Running` になり、ノードで `sudo iscsiadm -m session` にそのターゲットが出ている。
+- **PVC**: the PVC becomes `Bound`, and a `pvc-<uuid>` target and VHDX exist on the Windows Server.
+- **Pod**: the Pod becomes `Running`, and `sudo iscsiadm -m session` on the node lists the target.
 
-Pod と PVC を削除すると、ノードのログアウト、アクセス許可の解除、ターゲットと VHDX の削除がこの順に行われる。
+Deleting the Pod and the PVC logs the node out, revokes its access, and deletes the target and the VHDX, in that order.
 
-## トラブルシューティング
+## Troubleshooting
 
-ログは Controller の `csi-winsrv-iscsi` コンテナ、Node Plugin の `csi-winsrv-iscsi` コンテナ、各サイドカーに JSON で出る。詳しく見るときは、ドライバの引数に `--log-level=debug` を付ける（リクエスト内容もシークレットを除いて出力される）。
+The controller's `csi-winsrv-iscsi` container, the node plugin's `csi-winsrv-iscsi` container, and each sidecar log JSON to standard output. For details, add `--log-level=debug` to the driver's arguments (requests are logged too, with secrets removed).
 
-| 症状 | 確認すること |
+| Symptom | What to check |
 |---|---|
-| Controller が起動しない | Secret `csi-winsrv-iscsi-controller-config` と `csi-winsrv-iscsi-controller-tls` があるか。`controller.yaml` に未知のキーや誤りがないか（`kubectl logs` に理由が出る） |
-| PVC が `Pending` のまま（`Unavailable`） | Controller から Agent の `endpoint` に到達できるか。Windows のファイアウォールで Controller からの接続を許可しているか |
-| PVC が `Pending` のまま（TLS エラー） | `serverName`（または `endpoint` のホスト部）が Agent のサーバー証明書の SAN にあるか。`ca.crt` が Agent の証明書を発行した CA か。Controller の証明書の SAN が Agent の `allowedClientNames` にあるか |
-| PVC が `Pending` のまま（`InvalidArgument`） | StorageClass の `backend` が Controller 設定にあるか。`pool` が Agent 設定にあるか。未知のパラメータを書いていないか |
-| Pod が `ContainerCreating` のまま（attach で失敗） | 別のノードに公開済み（`FailedPrecondition`）でないか。古い VolumeAttachment が残っていないか |
-| Pod が `ContainerCreating` のまま（mount で失敗） | ノードで `iscsid` が動いているか。ノードからポータル（3260/tcp）に届くか。ポータルが IP アドレスか |
-| Node Plugin が起動しない | ノードに `/etc/iscsi/initiatorname.iscsi` があり、正しい IQN（128 バイト以下）が書かれているか |
-| 2 台目のノードで同じボリュームが使えない | IQN がノード間で重複していないか（Windows 側では同じノードに見える） |
+| The controller does not start | Whether the Secrets `csi-winsrv-iscsi-controller-config` and `csi-winsrv-iscsi-controller-tls` exist, and `controller.yaml` has no unknown keys or mistakes (`kubectl logs` shows the reason) |
+| The PVC stays `Pending` (`Unavailable`) | Whether the controller can reach the agent's `endpoint`, and the Windows firewall accepts connections from the controller |
+| The PVC stays `Pending` (TLS errors) | Whether `serverName` (or the host part of `endpoint`) is in the SAN of the agent's server certificate, `ca.crt` is the CA that issued it, and the SAN of the controller's certificate is in the agent's `allowedClientNames` |
+| The PVC stays `Pending` (`InvalidArgument`) | Whether the StorageClass `backend` exists in the controller configuration, `pool` exists in the agent configuration, and no unknown parameter is set |
+| The Pod stays `ContainerCreating` (attach fails) | Whether the volume is published to another node (`FailedPrecondition`), or a stale VolumeAttachment remains |
+| The Pod stays `ContainerCreating` (mount fails) | Whether `iscsid` runs on the node, the node can reach the portal (3260/tcp), and the portal is an IP address |
+| The node plugin does not start | Whether `/etc/iscsi/initiatorname.iscsi` exists on the node and holds a valid IQN of at most 128 bytes |
+| A second node cannot use the same volume | Whether nodes share an IQN (the Windows Server sees them as the same node) |
