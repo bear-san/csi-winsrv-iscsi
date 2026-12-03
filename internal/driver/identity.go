@@ -38,6 +38,11 @@ func (i *Identity) GetPluginCapabilities(
 			Type: &csi.PluginCapability_Service_{Service: &csi.PluginCapability_Service{
 				Type: csi.PluginCapability_Service_CONTROLLER_SERVICE,
 			}},
+		}, &csi.PluginCapability{
+			// Online expansion depends on growing a disk with an active session (design doc V15).
+			Type: &csi.PluginCapability_VolumeExpansion_{VolumeExpansion: &csi.PluginCapability_VolumeExpansion{
+				Type: csi.PluginCapability_VolumeExpansion_ONLINE,
+			}},
 		})
 	}
 

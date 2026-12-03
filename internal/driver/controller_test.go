@@ -586,6 +586,10 @@ func TestController_ControllerGetCapabilities(t *testing.T) {
 	want := []csi.ControllerServiceCapability_RPC_Type{
 		csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME,
 		csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME,
+		csi.ControllerServiceCapability_RPC_EXPAND_VOLUME,
+		csi.ControllerServiceCapability_RPC_GET_CAPACITY,
+		csi.ControllerServiceCapability_RPC_LIST_VOLUMES,
+		csi.ControllerServiceCapability_RPC_LIST_VOLUMES_PUBLISHED_NODES,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("capabilities mismatch (-want +got):\n%s", diff)
@@ -597,6 +601,6 @@ func TestController_Unimplemented(t *testing.T) {
 
 	c, _ := newController(t)
 
-	_, err := c.ControllerExpandVolume(t.Context(), &csi.ControllerExpandVolumeRequest{})
+	_, err := c.CreateSnapshot(t.Context(), &csi.CreateSnapshotRequest{})
 	wantCode(t, err, codes.Unimplemented)
 }

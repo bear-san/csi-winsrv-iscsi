@@ -40,6 +40,8 @@ const (
 // AgentResolver returns the agent of a backend.
 type AgentResolver interface {
 	Resolve(backend string) (agentclient.Agent, error)
+	// Backends returns every configured backend in a stable order.
+	Backends() []string
 }
 
 // Controller implements [csi.ControllerServer].
@@ -381,6 +383,10 @@ func (c *Controller) ControllerGetCapabilities(
 	types := []csi.ControllerServiceCapability_RPC_Type{
 		csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME,
 		csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME,
+		csi.ControllerServiceCapability_RPC_EXPAND_VOLUME,
+		csi.ControllerServiceCapability_RPC_GET_CAPACITY,
+		csi.ControllerServiceCapability_RPC_LIST_VOLUMES,
+		csi.ControllerServiceCapability_RPC_LIST_VOLUMES_PUBLISHED_NODES,
 	}
 
 	resp := &csi.ControllerGetCapabilitiesResponse{}
@@ -420,6 +426,20 @@ func (c *Controller) resolveExisting(id volumeid.ID) (agentclient.Agent, error) 
 }
 
 func parseParameters(in map[string]string) (parameters, error) {
+	p, err := parseOptionalParameters(in)
+	if err != nil {
+		return parameters{}, err
+	}
+
+	if p.backend == "" {
+		return parameters{}, status.Errorf(codes.InvalidArgument, "parameter %s is required", ParamBackend)
+	}
+
+	return p, nil
+}
+
+// parseOptionalParameters validates parameters but leaves the backend empty when it is not given.
+func parseOptionalParameters(in map[string]string) (parameters, error) {
 	var p parameters
 
 	for k, v := range in {
@@ -443,10 +463,6 @@ func parseParameters(in map[string]string) (parameters, error) {
 		default:
 			return parameters{}, status.Errorf(codes.InvalidArgument, "unknown parameter %q", k)
 		}
-	}
-
-	if p.backend == "" {
-		return parameters{}, status.Errorf(codes.InvalidArgument, "parameter %s is required", ParamBackend)
 	}
 
 	return p, nil
