@@ -484,7 +484,7 @@ Node Plugin は `hostNetwork` で動くため、ヘルスチェックのポー�
 
 **ノードの前提条件**: open-iscsi がインストールされ `iscsid` が起動していること、IQN が一意であること。
 
-**Windows Server 側**: iSCSI Target Server 役割の追加 → Agent バイナリと設定・証明書の配置 → `csi-winsrv-iscsi-agent.exe install` → ファイアウォールで Agent ポート（Controller からのみ）と 3260/tcp（ノードからのみ）を許可。
+**Windows Server 側**: iSCSI Target Server 役割の追加 → Agent バイナリと設定・証明書の配置 → `csi-winsrv-iscsi-agent.exe install` → ファイアウォールで Agent ポート（Controller からのみ）と 3260/tcp（ノードからのみ）を許可。手順の詳細は [setup-windows.md](setup-windows.md)。
 
 ## 11. リポジトリ構成
 
@@ -520,6 +520,7 @@ build/                       # GoReleaser が使う Dockerfile（Controller 用�
 .goreleaser.yaml             # 配布物のビルド設定
 docs/
   design.md                  # 本ドキュメント
+  setup-windows.md           # Windows Server 側（Agent）の導入手順
 .golangci.yml                # golden config ベースの lint / フォーマット設定
 Makefile                     # generate / fmt / lint / test / build
 ```
