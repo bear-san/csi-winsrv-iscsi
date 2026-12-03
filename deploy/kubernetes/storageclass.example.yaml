@@ -1,0 +1,18 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: winsrv-iscsi
+provisioner: winsrv-iscsi.csi.example.com
+parameters:
+  # Required: a backend name from the controller configuration.
+  backend: winsrv01
+  # Optional: a pool name from the agent configuration. Defaults to the agent's first pool.
+  pool: default
+  # Optional: dynamic (default) or fixed.
+  vhdType: dynamic
+  # Optional: ext4 (default) or xfs.
+  csi.storage.k8s.io/fstype: ext4
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+# Expansion is not implemented yet (milestone M3).
+allowVolumeExpansion: false

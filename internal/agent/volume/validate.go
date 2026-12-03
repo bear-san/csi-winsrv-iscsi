@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/bear-san/csi-winsrv-iscsi/internal/iqn"
 )
 
 const (
@@ -13,9 +15,7 @@ const (
 	// minCapacityBytes stays above the 3 MB VHDX minimum regardless of whether MB means 10^6 or 2^20.
 	minCapacityBytes = 4 * mib
 	maxCSINameBytes  = 128
-	// maxIQNBytes is the iSCSI name length limit from RFC 3720.
-	maxIQNBytes = 223
-	maxNameLen  = 63
+	maxNameLen       = 63
 
 	descriptionPrefix = "csi-winsrv-iscsi/v1 name="
 )
@@ -24,10 +24,6 @@ const (
 var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 var poolNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$`)
-
-var iqnRE = regexp.MustCompile(
-	`^(?i)(iqn\.[0-9]{4}-[0-9]{2}\.[a-z0-9][a-z0-9.-]*(:[!-~]+)?|eui\.[0-9a-f]{16}|naa\.[0-9a-f]{16}([0-9a-f]{16})?)$`,
-)
 
 var windowsDirRE = regexp.MustCompile(`^[A-Za-z]:\\`)
 
@@ -60,9 +56,10 @@ func validateCSIName(name string) error {
 	return nil
 }
 
-func validateIQN(iqn string) error {
-	if len(iqn) > maxIQNBytes || !iqnRE.MatchString(iqn) {
-		return fmt.Errorf("%w: %q is not a valid iSCSI initiator name", ErrInvalidArgument, iqn)
+func validateIQN(name string) error {
+	err := iqn.Validate(name)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 	}
 
 	return nil

@@ -207,3 +207,91 @@ func TestNewServerConfig_Errors(t *testing.T) {
 		t.Error("NewServerConfig() with a CA file without certificates succeeded")
 	}
 }
+
+func newClientConfig(t *testing.T, ca *testpki.CA, dir, name string) *tls.Config {
+	t.Helper()
+
+	files := ca.WriteFiles(t, dir, name)
+
+	cfg, err := mtls.NewClientConfig(mtls.ClientFiles{
+		CertFile: files.CertFile,
+		KeyFile:  files.KeyFile,
+		CAFile:   files.CAFile,
+	}, serverName, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("NewClientConfig() error = %v", err)
+	}
+
+	return cfg
+}
+
+func TestNewClientConfig_HandshakesWithServer(t *testing.T) {
+	t.Parallel()
+
+	ca, _, serverCfg := setup(t)
+	clientCfg := newClientConfig(t, ca, t.TempDir(), clientName)
+
+	r := handshake(t, serverCfg, clientCfg)
+	if r.serverErr != nil || r.clientErr != nil {
+		t.Errorf("handshake errors: server = %v, client = %v", r.serverErr, r.clientErr)
+	}
+}
+
+func TestNewClientConfig_RejectsServerFromOtherCA(t *testing.T) {
+	t.Parallel()
+
+	_, _, serverCfg := setup(t)
+	clientCfg := newClientConfig(t, testpki.NewCA(t), t.TempDir(), clientName)
+
+	r := handshake(t, serverCfg, clientCfg)
+	if r.clientErr == nil {
+		t.Error("client accepted a server certificate from an untrusted CA")
+	}
+}
+
+func TestNewClientConfig_ReloadsRotatedCertificate(t *testing.T) {
+	t.Parallel()
+
+	ca := testpki.NewCA(t)
+	dir := t.TempDir()
+	cfg := newClientConfig(t, ca, dir, clientName)
+	info := &tls.CertificateRequestInfo{}
+
+	before, err := cfg.GetClientCertificate(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ca.WriteFiles(t, dir, clientName)
+
+	after, err := cfg.GetClientCertificate(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if before.Leaf.SerialNumber.Cmp(after.Leaf.SerialNumber) == 0 {
+		t.Error("the rotated client certificate was not picked up")
+	}
+}
+
+func TestNewClientConfig_Errors(t *testing.T) {
+	t.Parallel()
+
+	files := testpki.NewCA(t).WriteFiles(t, t.TempDir(), clientName)
+	logger := slog.New(slog.DiscardHandler)
+
+	tests := map[string]mtls.ClientFiles{
+		"missing certificate": {CertFile: files.CertFile + ".missing", KeyFile: files.KeyFile, CAFile: files.CAFile},
+		"missing CA":          {CertFile: files.CertFile, KeyFile: files.KeyFile, CAFile: files.CAFile + ".missing"},
+	}
+
+	for name, f := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if _, err := mtls.NewClientConfig(f, serverName, logger); err == nil {
+				t.Error("NewClientConfig() succeeded")
+			}
+		})
+	}
+}

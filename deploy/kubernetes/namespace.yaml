@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: csi-winsrv-iscsi
+  labels:
+    # The node plugin needs privileged containers and host namespaces for iSCSI and mounts.
+    pod-security.kubernetes.io/enforce: privileged

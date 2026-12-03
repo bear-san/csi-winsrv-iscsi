@@ -14,6 +14,7 @@ import (
 	agentv1 "github.com/bear-san/csi-winsrv-iscsi/api/agent/v1"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/volume"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/keylock"
 )
 
 const defaultMaxConcurrentOperations = 4
@@ -39,7 +40,7 @@ type Server struct {
 	version   string
 	opTimeout time.Duration
 
-	locks keyLocks
+	locks keylock.Set
 	slots chan struct{}
 	ops   sync.WaitGroup
 
@@ -64,7 +65,6 @@ func New(manager *volume.Manager, logger *slog.Logger, cfg Config) *Server {
 		logger:    logger,
 		version:   cfg.Version,
 		opTimeout: cfg.OperationTimeout,
-		locks:     keyLocks{held: map[string]struct{}{}},
 		slots:     make(chan struct{}, limit),
 		opsCtx:    opsCtx,
 		cancelOps: cancel,
@@ -193,7 +193,7 @@ func (s *Server) DenyInitiator(
 func runDetached[T any](ctx context.Context, s *Server, key string, op func(context.Context) (T, error)) (T, error) {
 	var zero T
 
-	release, ok := s.locks.tryLock(key)
+	release, ok := s.locks.TryLock(key)
 	if !ok {
 		return zero, status.Errorf(codes.Aborted, "an operation on volume %q is already in progress", key)
 	}
@@ -261,29 +261,6 @@ func withSlot[T any](ctx context.Context, s *Server, op func(context.Context) (T
 	defer func() { <-s.slots }()
 
 	return op(ctx)
-}
-
-type keyLocks struct {
-	mu   sync.Mutex
-	held map[string]struct{}
-}
-
-func (l *keyLocks) tryLock(key string) (func(), bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	if _, busy := l.held[key]; busy {
-		return nil, false
-	}
-
-	l.held[key] = struct{}{}
-
-	return func() {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-
-		delete(l.held, key)
-	}, true
 }
 
 func toStatus(err error) error {

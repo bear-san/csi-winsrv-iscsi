@@ -80,7 +80,7 @@ make fmt lint test build
 - **Controller から Kubernetes API を呼ばない**（CO 非依存を保つ。`node_id` を IQN にしているのはこのため）。
 - **シークレットをログに出さない**。リクエストをログに出すときは `protosanitizer.StripSecrets` を通す。
 - **Node**: マウント操作は `k8s.io/mount-utils` を使う。デバイスは `/dev/sdX` ではなく `/dev/disk/by-path` で特定する。既存データのあるデバイスをフォーマットしない (`SafeFormatAndMount`)。`NodeUnpublishVolume` は target パスの削除まで行う。
-- **csi-sanity が通ること**を維持する。
+- **csi-sanity が通ること**を維持する（`internal/driver/sanity_test.go` が `go test` の中で実行する）。
 
 ## Kubernetes コンポーネント
 

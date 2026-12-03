@@ -22,6 +22,15 @@ jobs:
         run: make test
       - name: Build
         run: make build
+      - name: Render manifests
+        run: kubectl kustomize deploy/kubernetes > /dev/null
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: make image
 
   # Runs the Windows-only unit tests (service handler) on a real Windows host.
   test-windows:

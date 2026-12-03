@@ -41,3 +41,13 @@ build:
 .PHONY: build-agent
 build-agent:
 	GOOS=windows GOARCH=amd64 go build -o bin/csi-winsrv-iscsi-agent.exe ./cmd/csi-winsrv-iscsi-agent
+
+IMAGE ?= ghcr.io/bear-san/csi-winsrv-iscsi:dev
+
+.PHONY: image
+image:
+	docker build -t $(IMAGE) .
+
+.PHONY: manifests
+manifests:
+	kubectl kustomize deploy/kubernetes

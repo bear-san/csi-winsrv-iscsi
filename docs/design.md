@@ -202,7 +202,7 @@ volumeBindingMode: Immediate
 | | 内容 | 備考 |
 |---|---|---|
 | `volume_context` | `backend`, `pool`（参考情報のみ） | PV に焼き込まれ変更不可のため、接続情報は入れない |
-| `publish_context` | `targetIqn`, `portals`（カンマ区切り）, `lun` | アタッチのたびに Agent から最新値を取得するので、ポータル変更に追従できる |
+| `publish_context` | `targetIqn`, `portals`（カンマ区切り）, `lun` | アタッチのたびに Agent から最新値を取得するので、ポータル変更に追従できる。ポータルは IP アドレスに限る（ノードは `/dev/disk/by-path` のリンク名でデバイスを特定し、そこには IP アドレスが入るため） |
 
 ## 6. CSI RPC 設計
 
@@ -254,10 +254,10 @@ sequenceDiagram
 
 | RPC | 処理 |
 |---|---|
-| `CreateVolume` | パラメータ検証 → 容量を MiB 単位に切り上げ（未指定時 1 GiB）→ `Agent.CreateVolume`。既存で容量が要求範囲内なら既存を返し、範囲外なら `ALREADY_EXISTS` |
-| `DeleteVolume` | `Agent.DeleteVolume`。存在しなければ成功を返す。アクティブなセッションが残っていれば `FAILED_PRECONDITION` |
-| `ControllerPublishVolume` | `node_id` を IQN として検証 → `Agent.AllowInitiator`。別の IQN が許可済みなら `FAILED_PRECONDITION`（メッセージにその IQN を含める）。同じ IQN が許可済みなら成功（冪等） |
-| `ControllerUnpublishVolume` | `Agent.DenyInitiator`。ボリュームやイニシエータが存在しなければ成功を返す |
+| `CreateVolume` | パラメータ検証 → 容量を MiB 単位に切り上げ（未指定時 1 GiB。`limit_bytes` だけが 1 GiB 未満で指定されたときは、それ以下の MiB の倍数）→ `Agent.GetVolume` で既存を確認 → なければ `Agent.CreateVolume`。既存の容量が要求範囲内で、`csi_name` と `vhdType` も一致すれば既存を返し、そうでなければ `ALREADY_EXISTS`。切り上げ後の容量が `limit_bytes` を超えるなら `OUT_OF_RANGE` |
+| `DeleteVolume` | `Agent.DeleteVolume`。存在しなければ成功を返す（形式の違う `volume_id` も、このドライバが発行したものではないので成功）。アクティブなセッションが残っていれば `FAILED_PRECONDITION`。設定にない backend の `volume_id` は `FAILED_PRECONDITION`（設定ミスで backend を消したときに、成功扱いにしてボリュームを取り残さないため） |
+| `ControllerPublishVolume` | `node_id` を IQN として検証（IQN でなければこのドライバのノードではないので `NOT_FOUND`）→ `Agent.AllowInitiator`。別の IQN が許可済みなら `FAILED_PRECONDITION`（メッセージにその IQN を含める）。同じ IQN が許可済みなら成功（冪等） |
+| `ControllerUnpublishVolume` | `Agent.DenyInitiator`。ボリュームやイニシエータが存在しなければ成功を返す。`node_id` が空なら、CSI 仕様どおり許可済みのすべての IQN を外す |
 | `ControllerExpandVolume` | `Agent.ExpandVolume`。`node_expansion_required = true` を返す |
 | `ValidateVolumeCapabilities` | アクセスモードと fstype の検証のみ |
 | `GetCapacity` | `Agent.GetCapacity`（プールのあるボリュームの空き容量） |
@@ -274,8 +274,8 @@ sequenceDiagram
 | RPC | 処理 |
 |---|---|
 | `NodeGetInfo` | `/host/etc/iscsi/initiatorname.iscsi` から IQN を読み `node_id` として返す |
-| `NodeStageVolume` | ① ステージ情報を永続化 → ② ノードレコード作成 (`-o new`、`node.startup=manual`) → ③ ログイン → ④ `/dev/disk/by-path/ip-<portal>-iscsi-<iqn>-lun-<lun>` の出現待ち → ⑤ ファイルシステムの場合は未フォーマットなら mkfs し、staging パスへマウント |
-| `NodeUnstageVolume` | ① ステージ情報を読む → ② アンマウント → ③ ログアウト → ④ ノードレコード削除 (`-o delete`) → ⑤ ステージ情報を削除 |
+| `NodeStageVolume` | ① ステージ情報を永続化 → ② ノードレコード作成 (`-o new`、`node.startup=manual`) → ③ ログイン → ④ `/dev/disk/by-path/ip-<portal>-iscsi-<iqn>-lun-<lun>` の出現待ち（既定 30 秒、超えたら `DEADLINE_EXCEEDED`）→ ⑤ ファイルシステムの場合は未フォーマットなら mkfs し、staging パスへマウント。②〜④はポータルを先頭から 1 つずつ試し、最初にログインできたものを使う（マルチパスなしで複数ポータルにログインすると、同じ LUN が別々のディスクとして見えるため）。どのポータルでもログインできなければ `UNAVAILABLE` |
+| `NodeUnstageVolume` | ① ステージ情報を読む → ② アンマウント → ③ ステージ情報にあるすべてのポータルからログアウト → ④ ノードレコード削除 (`-o delete`) → ⑤ ステージ情報を削除 |
 | `NodePublishVolume` | ファイルシステム: staging → target へ bind mount（`readonly` なら `ro`）。ブロック: デバイスファイルを target へ bind mount |
 | `NodeUnpublishVolume` | アンマウントして target パスを削除 |
 | `NodeExpandVolume` | iSCSI セッションを再スキャン → ブロックデバイスのサイズ変化を待つ → ファイルシステムを拡張 (`resize2fs` / `xfs_growfs`) |
@@ -283,8 +283,9 @@ sequenceDiagram
 
 設計上の要点:
 
-- **ステージ情報の永続化**: `NodeUnstageVolume` には接続情報が渡されない（[§3.2](#32-csi-仕様)）ため、`NodeStageVolume` の**最初に** `targetIqn` / `portals` / `lun` を `/var/lib/kubelet/plugins/<ドライバ名>/volumes/<sha256(volume_id)>.json` へ書き出す。ログインより前に書くことで、途中で失敗しても後始末ができる。ステージ情報がなく、staging パスにマウントもなければ、`NodeUnstageVolume` は成功を返す。
-- **冪等性**: `iscsiadm` の終了コード 15（セッションが既に存在）はログイン成功、21（対象なし）はログアウト成功として扱う。マウント済みなら同じデバイスであることを確認して成功を返す。
+- **ステージ情報の永続化**: `NodeUnstageVolume` には接続情報が渡されない（[§3.2](#32-csi-仕様)）ため、`NodeStageVolume` の**最初に** `targetIqn` / `portals` / `lun` を `/var/lib/kubelet/plugins/<ドライバ名>/volumes/<sha256(volume_id)>.json` へ書き出す（一時ファイルに書いてから rename し、途中で落ちても壊れたファイルを残さない）。ログインより前に書くことで、途中で失敗しても後始末ができる。ステージ情報がなく、staging パスにマウントもなければ、`NodeUnstageVolume` は成功を返す。ファイルには `version` を持たせ、後のバージョンでも読めるようにする。
+- **冪等性**: `iscsiadm` の終了コード 15（セッションが既に存在）はログイン成功、21（対象なし）はログアウト成功として扱う。`-o new` で既存レコードがあるときも 15 が返る前提で成功扱いにしている（[§16.1](#161-要実機検証事項) V13）。マウント済みなら同じデバイスであることを確認して成功を返し、別のデバイスなら `FAILED_PRECONDITION`。
+- **raw ブロック**は M3 で対応する。M2 では `Block` のアクセスタイプを `INVALID_ARGUMENT` で拒否する。
 - **`node.startup=manual`**: ノード再起動後の自動ログインはさせない。再起動後は kubelet が改めて `NodeStageVolume` を呼ぶため、そこで再ログインする。
 - フォーマットとマウントは `k8s.io/mount-utils` (`SafeFormatAndMount`, `ResizeFs`) を使う。
 - `iscsiadm` の呼び出しは自前の薄いラッパー (`internal/iscsi`) で行う。必要なコマンドは 6 種程度と少なく、csi-lib-iscsi にはタグ付きリリースがないため依存しない。
@@ -456,18 +457,30 @@ log:
 - サイドカーのバージョンは実装時点の最新安定版に固定する
 - マニフェストは kustomize ベースで `deploy/` に置く（Helm chart 化は要望次第）
 
-Controller のバックエンド設定:
+Controller のバックエンド設定（全項目は [deploy/kubernetes/controller-config.example.yaml](../deploy/kubernetes/controller-config.example.yaml)）:
 
 ```yaml
 backends:
   - name: winsrv01
     endpoint: winsrv01.example.internal:9443
+    serverName: winsrv01.example.internal  # 任意。Agent の証明書の名前。既定は endpoint のホスト部
     tls:
       caFile: /etc/csi-winsrv-iscsi/tls/ca.crt
       certFile: /etc/csi-winsrv-iscsi/tls/tls.crt
       keyFile: /etc/csi-winsrv-iscsi/tls/tls.key
-    portals: []   # 指定すると Agent の報告値を上書き
+    portals: []   # 指定すると Agent の報告値を上書き（IP アドレスのみ）
 ```
+
+M2 で実装したマニフェストは [deploy/kubernetes](../deploy/kubernetes)（`kubectl apply -k deploy/kubernetes`）。設定ファイルと証明書は、それぞれ Secret `csi-winsrv-iscsi-controller-config`（キー `controller.yaml`）と `csi-winsrv-iscsi-controller-tls`（キー `ca.crt` / `tls.crt` / `tls.key`、cert-manager の Certificate で作れる形）として別途作成する。証明書の Secret は `subPath` を使わずディレクトリとしてマウントし、ローテーション後のファイルを再起動なしで読めるようにする。Controller はクライアント証明書をハンドシェイクごとに読み直すが、CA は起動時に 1 回だけ読む（CA の入れ替えは計画作業として再起動を伴ってよいため）。
+
+| サイドカー | バージョン（M2 時点の最新安定版） |
+|---|---|
+| external-provisioner | v6.4.1 |
+| external-attacher | v4.13.1 |
+| node-driver-registrar | v2.18.1 |
+| livenessprobe | v2.20.1 |
+
+Node Plugin は `hostNetwork` で動くため、ヘルスチェックのポートは他の CSI ドライバと衝突しにくい 9818（livenessprobe）と 9819（node-driver-registrar）にする。
 
 **ノードの前提条件**: open-iscsi がインストールされ `iscsid` が起動していること、IQN が一意であること。
 
@@ -482,8 +495,14 @@ cmd/
 api/
   agent/v1/agent.proto       # Agent の gRPC 定義と生成コード
 internal/
-  driver/                    # CSI Identity / Controller / Node の実装
-  agentclient/               # Controller から Agent を呼ぶクライアント（backend 管理、mTLS）と、その fake
+  driver/                    # CSI Identity / Controller / Node の実装と csi-sanity テスト
+  csiapp/                    # Controller / Node Plugin の配線とコマンドライン
+  agentclient/               # Controller から Agent を呼ぶクライアント（backend 設定、mTLS）と、その fake
+  mounter/                   # k8s.io/mount-utils のラッパーと、その fake
+  stage/                     # ステージ情報の永続化
+  iqn/                       # iSCSI 名の検証（Controller と Agent で共用）
+  keylock/                   # ボリューム単位の TryLock（Controller、Node、Agent で共用）
+  requestid/                 # リクエスト ID の受け渡し
   agent/
     server/                  # gRPC サーバー、ロック、長時間操作の管理
     targetserver/            # Client インターフェース（プリミティブ操作）
@@ -493,7 +512,7 @@ internal/
     config/                  # 設定ファイルの読み込みと検証
     app/                     # 配線とコマンドライン
     winsvc/                  # Windows サービス連携（build tag: windows）
-  iscsi/                     # iscsiadm ラッパー
+  iscsi/                     # iscsiadm ラッパーと、その fake
   mtls/                      # 証明書を再読み込みする mTLS 設定
   volumeid/                  # volume_id / volumeName の生成と解析
 deploy/                      # kustomize マニフェスト
@@ -532,15 +551,15 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 
 - ログ: 全コンポーネントで `log/slog` による構造化ログ。CSI リクエストごとに `volume_id` と操作名を付与し、Controller → Agent 間は gRPC メタデータでリクエスト ID を引き回す。
 - メトリクス（M3）: Controller / Node は Prometheus 形式で CSI 操作の件数と所要時間を公開。Agent は cmdlet の実行時間、ボリューム数、プール空き容量を公開。
-- ヘルスチェック: CSI `Probe` は、Controller では Agent への到達性を、Node では `iscsid` との疎通を確認する。
+- ヘルスチェック: CSI `Probe` は常に Ready を返す軽い処理にする。サイドカーが頻繁に呼ぶため、Agent への到達性はそれぞれの操作の `UNAVAILABLE` で表す。
 
 ## 14. マイルストーン
 
 | | 内容 | 完了条件 |
 |---|---|---|
 | **M0** | 実機検証（[§16.1](#161-要実機検証事項)）と未決事項の確定 | 設計の前提が確認され、本ドキュメントが更新されている |
-| **M1** | Agent: proto 定義、`fake` / `powershell` バックエンド、Create / Delete / Get / Allow / Deny、mTLS、Windows サービス化 | Windows Server 上で結合テストが通る（実装済み。実機での結合テストは未実施） |
-| **M2** | Controller と Node Plugin の基本機能、マニフェスト | PVC 作成 → Pod からマウント → 削除が通り、csi-sanity が通る |
+| **M1** | Agent: proto 定義、`fake` / `powershell` バックエンド、Create / Delete / Get / Allow / Deny、mTLS、Windows サービス化 | Windows Server 上で結合テストが通る（実装済み。2026-12-03 に実機で結合テスト通過） |
+| **M2** | Controller と Node Plugin の基本機能、マニフェスト | PVC 作成 → Pod からマウント → 削除が通り、csi-sanity が通る（実装済み。csi-sanity はフェイクの iSCSI とマウンタ、実際の Agent 実装 + フェイクの Target Server で通過。実クラスタでの確認は未実施） |
 | **M3** | ボリューム拡張、raw ブロック、`GetCapacity`、メトリクス、孤児検出 | 外部ストレージ E2E の該当スイートが通る |
 | **M4** | CHAP、スナップショット／クローン、マルチパス（優先度は要相談） | — |
 
@@ -576,6 +595,8 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 | V10 | CI（GitHub Actions の Windows ランナー等）で iSCSI Target Server 役割を追加できるか | Agent 結合テストの自動化方法 |
 | V11 | cmdlet が返すオブジェクトのプロパティ名と型（`DiskType`、`Status`、`InitiatorIds` の `Method` / `Value`、`LunMappings`、`Portals` の `IPEndpoint` など） | `prelude.ps1` / `get-portals.ps1` の変換処理 |
 | V12 | `-EncodedCommand` 実行時に標準入力からパラメータを読めるか（`[Console]::In.ReadToEnd()`） | PowerShell バックエンドのパラメータ受け渡し |
+| V13 | 既存のノードレコードに `iscsiadm -o new` を実行したときの終了コード（15 を想定） | `internal/iscsi` の冪等性 |
+| V14 | IPv6 ポータルでログインしたときの `/dev/disk/by-path` のリンク名（`ip-[addr]:port-…` を想定） | Node Plugin のデバイス特定 |
 
 実機での確認結果（2026-12-03、1 台で結合テストを実行）:
 

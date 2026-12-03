@@ -127,33 +127,6 @@ func TestToProtoVolume(t *testing.T) {
 	}
 }
 
-func TestKeyLocks(t *testing.T) {
-	t.Parallel()
-
-	l := keyLocks{held: map[string]struct{}{}}
-
-	release, ok := l.tryLock("a")
-	if !ok {
-		t.Fatal("tryLock(a) = false on a free key")
-	}
-
-	if _, ok = l.tryLock("a"); ok {
-		t.Error("tryLock(a) = true while held")
-	}
-
-	releaseB, ok := l.tryLock("b")
-	if !ok {
-		t.Error("tryLock(b) = false, want keys to be independent")
-	}
-
-	release()
-	releaseB()
-
-	if _, ok = l.tryLock("a"); !ok {
-		t.Error("tryLock(a) = false after release")
-	}
-}
-
 func TestWithSlot(t *testing.T) {
 	t.Parallel()
 

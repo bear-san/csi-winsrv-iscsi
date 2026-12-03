@@ -1,0 +1,16 @@
+# csi-winsrv-iscsi controller configuration.
+# Store it in the csi-winsrv-iscsi-controller-config Secret under the key controller.yaml.
+
+backends:
+    # Referenced by the StorageClass parameter "backend" and embedded in volume IDs; never rename it.
+  - name: winsrv01
+    # Address of the agent on the Windows Server.
+    endpoint: winsrv01.example.internal:9443
+    # Name in the agent certificate. Defaults to the host of endpoint.
+    # serverName: winsrv01.example.internal
+    tls:
+      caFile: /etc/csi-winsrv-iscsi/tls/ca.crt
+      certFile: /etc/csi-winsrv-iscsi/tls/tls.crt
+      keyFile: /etc/csi-winsrv-iscsi/tls/tls.key
+    # IP portals nodes log in through. When empty, the portals reported by the agent are used.
+    portals: []
