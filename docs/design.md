@@ -361,7 +361,7 @@ message Volume {
 - スクリプト本体は `go:embed` で埋め込んだ**固定文字列**（共通の `prelude.ps1` + 操作ごとの `.ps1`）とし、`-EncodedCommand` で渡す。**リクエスト由来の値をスクリプト文字列に連結しない**。パラメータは JSON を Base64 にして標準入力から渡し、スクリプト側でデコードして `ConvertFrom-Json` する（インジェクション対策。Base64 にするのはコンソールのコードページの影響を受けないため）。
 - 結果は `{ok, code, message, result}` の JSON を Base64 にし、目印 (`##CSI-WINSRV-ISCSI-RESULT##`) 付きの 1 行で標準出力に返す。モジュールが出す警告などの余計な出力と区別するため。
 - **エラーメッセージの文字列解析はしない**。Windows の表示言語によってメッセージが変わるため、「存在しない」「既に存在する」の判定は、スクリプト内で操作の前に一覧を取得して確認し、`NotFound` / `AlreadyExists` などのコードとして返す。
-- PowerShell の起動コスト（1 回あたり数百 ms〜1 秒程度の見込み、要検証）はプロビジョニング操作としては許容範囲と考える。問題になれば、常駐 PowerShell プロセスの再利用や WMI 直接呼び出しへ、インターフェースを変えずに差し替える。
+- PowerShell の起動コスト（実測で 1 回あたり約 0.5 秒。[§16.1](#161-要実機検証事項) V7）はプロビジョニング操作としては許容範囲と考える。問題になれば、常駐 PowerShell プロセスの再利用や WMI 直接呼び出しへ、インターフェースを変えずに差し替える。
 
 ### 7.3 各操作の手順
 
@@ -641,6 +641,10 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 - V1: 置き換えである（2 回目の設定で 1 回目の IQN が残らない）。
 - V11: `InitiatorIds` の `Method` は列挙型名の `Iqn` で返る。Agent は大文字小文字を区別せずに比較する。
 - V12: 読める。
+
+実機での確認結果（2026-12-05、E2E テスト中の Agent ログと `Measure-Command`）:
+
+- V7: PowerShell の起動は約 0.5 秒。一方、IscsiTarget の cmdlet は `-ComputerName` を省略すると処理内容によらず 1 回あたり約 4.6〜4.8 秒かかり、CreateVolume が Agent 内だけで約 54 秒になってサイドカーの `--timeout=60s` を超えた。`-ComputerName localhost` を付けると 0.07〜0.1 秒になる。このため `prelude.ps1` で `$PSDefaultParameterValues` を使い、すべての IscsiTarget cmdlet に `-ComputerName localhost` を付ける。この対処で足りるため、常駐プロセス化や WMI 化は現時点では行わない。
 - VHDX は iSCSI Target サービスが SYSTEM 所有で作るため、昇格していないシェルでは作成はできても `Remove-Item` が拒否される。LocalSystem で動く Agent では問題にならない。結合テストは昇格していなければ最初に失敗させる。
 
 V1、V11、V12（M3 からは拡張・一覧・空き容量の取得も）は `internal/agent/targetserver/powershell/integration_test.go`（`-tags integration`、Windows 上で `CSI_WINSRV_ISCSI_TEST_DIR` を指定して実行）で確認できる。

@@ -94,6 +94,10 @@ func assertCall(t *testing.T, r *fakeRunner, cmdlet string, params map[string]an
 		t.Error("script does not include the prelude")
 	}
 
+	if !strings.Contains(got.script, "ComputerName'] = 'localhost'") {
+		t.Error("script does not direct the IscsiTarget cmdlets to localhost")
+	}
+
 	if !strings.Contains(got.script, cmdlet) {
 		t.Errorf("script does not call %s", cmdlet)
 	}
