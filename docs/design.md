@@ -596,7 +596,7 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 | **M0** | 実機検証（[§16.1](#161-要実機検証事項)）と未決事項の確定 | 設計の前提が確認され、本ドキュメントが更新されている |
 | **M1** | Agent: proto 定義、`fake` / `powershell` バックエンド、Create / Delete / Get / Allow / Deny、mTLS、Windows サービス化 | Windows Server 上で結合テストが通る（実装済み。2026-12-03 に実機で結合テスト通過） |
 | **M2** | Controller と Node Plugin の基本機能、マニフェスト | PVC 作成 → Pod からマウント → 削除が通り、csi-sanity が通る（実装済み。csi-sanity はフェイクの iSCSI とマウンタ、実際の Agent 実装 + フェイクの Target Server で通過。2026-12-04 に実クラスタで動作確認済み） |
-| **M3** | ボリューム拡張、raw ブロック、`GetCapacity`、メトリクス、孤児検出 | 外部ストレージ E2E の該当スイートが通る（実装済み。csi-sanity は通過。E2E は [test/e2e/testdriver.yaml](../test/e2e/testdriver.yaml) で実クラスタでの実行が残っている） |
+| **M3** | ボリューム拡張、raw ブロック、`GetCapacity`、メトリクス、孤児検出 | 外部ストレージ E2E の該当スイートが通る（実装済み。csi-sanity は通過。2026-12-05 に [test/e2e/testdriver.yaml](../test/e2e/testdriver.yaml) で実クラスタの E2E 74 件が通過） |
 | **M4** | CHAP、スナップショット／クローン、マルチパス（優先度は要相談） | — |
 
 ## 15. 検討した代替案
@@ -645,6 +645,8 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 実機での確認結果（2026-12-05、E2E テスト中の Agent ログと `Measure-Command`）:
 
 - V7: PowerShell の起動は約 0.5 秒。一方、IscsiTarget の cmdlet は `-ComputerName` を省略すると処理内容によらず 1 回あたり約 4.6〜4.8 秒かかり、CreateVolume が Agent 内だけで約 54 秒になってサイドカーの `--timeout=60s` を超えた。`-ComputerName localhost` を付けると 0.07〜0.1 秒になる。このため `prelude.ps1` で `$PSDefaultParameterValues` を使い、すべての IscsiTarget cmdlet に `-ComputerName localhost` を付ける。この対処で足りるため、常駐プロセス化や WMI 化は現時点では行わない。
+- V5: 認識できる。オンライン拡張の E2E が通った。Pod 稼働中のファイルシステム拡張は 70〜80 秒かかるが、kubelet の定期処理を待つためでドライバの処理時間ではない。
+- V15: 動的 VHDX はセッションのある状態で拡張できる（オンライン拡張の E2E が通過）。固定 VHDX は未確認。
 - VHDX は iSCSI Target サービスが SYSTEM 所有で作るため、昇格していないシェルでは作成はできても `Remove-Item` が拒否される。LocalSystem で動く Agent では問題にならない。結合テストは昇格していなければ最初に失敗させる。
 
 V1、V11、V12（M3 からは拡張・一覧・空き容量の取得も）は `internal/agent/targetserver/powershell/integration_test.go`（`-tags integration`、Windows 上で `CSI_WINSRV_ISCSI_TEST_DIR` を指定して実行）で確認できる。
