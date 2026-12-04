@@ -63,3 +63,85 @@ func TestMounter_FormatAndMount_Error(t *testing.T) {
 		t.Error("FormatAndMount() succeeded although mkfs failed")
 	}
 }
+
+func TestMounter_DeviceSize(t *testing.T) {
+	t.Parallel()
+
+	fe := &testingexec.FakeExec{CommandScript: []testingexec.FakeCommandAction{script("2147483648\n", nil)}}
+
+	size, err := mounter.NewWith(mount.NewFakeMounter(nil), fe).DeviceSize(t.Context(), "/dev/sdb")
+	if err != nil || size != 2<<30 {
+		t.Errorf("DeviceSize() = %d, %v, want %d", size, err, 2<<30)
+	}
+}
+
+func TestMounter_DeviceSize_Errors(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]testingexec.FakeCommandAction{
+		"blockdev fails": script("no such device", &testingexec.FakeExitError{Status: 1}),
+		"garbage":        script("not a number", nil),
+	}
+
+	for name, action := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fe := &testingexec.FakeExec{CommandScript: []testingexec.FakeCommandAction{action}}
+
+			_, err := mounter.NewWith(mount.NewFakeMounter(nil), fe).DeviceSize(t.Context(), "/dev/sdb")
+			if err == nil {
+				t.Error("DeviceSize() succeeded")
+			}
+		})
+	}
+}
+
+func TestMounter_ResizeFS(t *testing.T) {
+	t.Parallel()
+
+	const blkidExt4 = "DEVNAME=/dev/sdb\nTYPE=ext4\n"
+
+	tests := map[string]struct {
+		resize  testingexec.FakeCommandAction
+		wantErr bool
+	}{
+		"resized":         {resize: script("", nil)},
+		"resize2fs fails": {resize: script("bad superblock", &testingexec.FakeExitError{Status: 1}), wantErr: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fe := &testingexec.FakeExec{
+				CommandScript: []testingexec.FakeCommandAction{script(blkidExt4, nil), tt.resize},
+			}
+
+			err := mounter.NewWith(mount.NewFakeMounter(nil), fe).ResizeFS("/dev/sdb", "/staging")
+			if (err != nil) != tt.wantErr || fe.CommandCalls != 2 {
+				t.Errorf("ResizeFS() error = %v after %d commands, want error = %v after blkid and resize2fs",
+					err, fe.CommandCalls, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestMounter_FilesystemStats(t *testing.T) {
+	t.Parallel()
+
+	m := mounter.NewWith(mount.NewFakeMounter(nil), &testingexec.FakeExec{})
+
+	st, err := m.FilesystemStats(t.TempDir())
+	if err != nil {
+		t.Fatalf("FilesystemStats() error = %v", err)
+	}
+
+	if st.TotalBytes <= 0 || st.AvailableBytes > st.TotalBytes || st.UsedBytes > st.TotalBytes {
+		t.Errorf("FilesystemStats() = %+v", st)
+	}
+
+	if _, err = m.FilesystemStats("/nonexistent/path"); err == nil {
+		t.Error("FilesystemStats() of a missing path succeeded")
+	}
+}

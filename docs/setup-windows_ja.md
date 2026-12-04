@@ -84,6 +84,7 @@ log:
   - 先頭のプールが既定のプールになる。StorageClass の `pool` パラメータでほかのプールを選べる。
   - **名前は変えないこと**。プール名は volume_id に埋め込まれるため。
 - **`log.file`** はサービスとして動かすときは必須（サービスの標準エラー出力は捨てられるため）。
+- **`metrics`** は任意。[メトリクス](#メトリクス) を参照。
 
 ## 5. フォアグラウンドで動作を確認する
 
@@ -138,6 +139,31 @@ v1 は CHAP を使わず、IQN によるアクセス制御だけに頼る。そ�
 | 削除 | `Stop-Service csi-winsrv-iscsi-agent` → `csi-winsrv-iscsi-agent.exe uninstall` |
 
 Agent は自分が作ったターゲットと仮想ディスクだけを操作する（説明欄に `csi-winsrv-iscsi/v1` で始まる目印を付けている）。同じ Windows Server 上のほかの iSCSI ターゲットには触れない。
+
+## メトリクス
+
+`metrics.listen` を設定すると、Prometheus のメトリクスを平文 HTTP の `/metrics` で公開する。認証はないので、ファイアウォールで Prometheus からの接続だけを許可する。
+
+```yaml
+metrics:
+  listen: "0.0.0.0:9820"
+  refreshInterval: 1m
+```
+
+```powershell
+New-NetFirewallRule -DisplayName 'csi-winsrv-iscsi agent metrics' -Direction Inbound -Protocol TCP -LocalPort 9820 -RemoteAddress <Prometheus のアドレス> -Action Allow
+```
+
+| メトリクス | 内容 |
+|---|---|
+| `csi_winsrv_iscsi_agent_grpc_requests_total`、`csi_winsrv_iscsi_agent_grpc_request_duration_seconds` | メソッド（とステータスコード）ごとの Agent API の呼び出し |
+| `csi_winsrv_iscsi_agent_powershell_operation_duration_seconds` | 操作と結果（`ok`、`NotFound` などの失敗コード、`error`）ごとの PowerShell 操作の所要時間 |
+| `csi_winsrv_iscsi_agent_volumes` | プールごとのボリューム数 |
+| `csi_winsrv_iscsi_agent_pool_available_bytes` | 各プールがあるドライブの空き容量 |
+| `csi_winsrv_iscsi_agent_inventory_refresh_errors_total`、`csi_winsrv_iscsi_agent_inventory_last_refresh_timestamp_seconds` | 上の 2 つを読み取るときの失敗回数と、最後に成功した時刻 |
+
+- **更新間隔**: ボリューム数と空き容量は scrape のたびではなく、`refreshInterval`（既定 1 分）ごとに iSCSI Target Server から読み直す。読み取りのたびに PowerShell を起動するため。
+- **空き容量**: ドライブ（`D:\` など）の空き容量。別のボリュームをマウントしたフォルダにプールを置いた場合は、マウント先ではなくドライブの値になる。
 
 ## トラブルシューティング
 

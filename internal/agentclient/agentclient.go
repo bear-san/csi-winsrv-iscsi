@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 
 	"google.golang.org/grpc"
@@ -81,6 +82,11 @@ func (s *Set) Resolve(backend string) (Agent, error) {
 	}
 
 	return a, nil
+}
+
+// Backends returns the configured backend names in sorted order.
+func (s *Set) Backends() []string {
+	return slices.Sorted(maps.Keys(s.agents))
 }
 
 // Close closes all connections.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +57,7 @@ func TestIntegration_Lifecycle(t *testing.T) {
 	integrationPrerequisites(t, c)
 	integrationCreate(t, c, path)
 	integrationInitiators(t, c)
+	integrationInventory(t, c, path, dir)
 	integrationRemove(t, c, path)
 }
 
@@ -131,6 +133,41 @@ func integrationInitiators(t *testing.T, c *powershell.Client) {
 		if target.Description != integrationDesc || target.IQN == "" || len(target.LUNMappings) != 1 {
 			t.Errorf("GetTarget() = %+v", target)
 		}
+	}
+}
+
+func integrationInventory(t *testing.T, c *powershell.Client, path, dir string) {
+	t.Helper()
+
+	const grown = 2 * integrationSize
+
+	err := c.ResizeVirtualDisk(t.Context(), path, grown)
+	if err != nil {
+		t.Fatalf("ResizeVirtualDisk() error = %v", err)
+	}
+
+	disk, err := c.GetVirtualDisk(t.Context(), path)
+	if err != nil || disk.SizeBytes != grown {
+		t.Errorf("GetVirtualDisk() after resize = %+v, %v, want %d bytes", disk, err, grown)
+	}
+
+	disks, err := c.ListVirtualDisks(t.Context())
+	if err != nil || !slices.ContainsFunc(disks, func(d targetserver.VirtualDisk) bool {
+		return strings.EqualFold(d.Path, path)
+	}) {
+		t.Errorf("ListVirtualDisks() = %+v, %v, want %s", disks, err, path)
+	}
+
+	targets, err := c.ListTargets(t.Context())
+	if err != nil || !slices.ContainsFunc(targets, func(tg targetserver.Target) bool {
+		return strings.EqualFold(tg.Name, integrationName) && len(tg.LUNMappings) == 1
+	}) {
+		t.Errorf("ListTargets() = %+v, %v, want %s", targets, err, integrationName)
+	}
+
+	free, err := c.GetFreeSpace(t.Context(), dir)
+	if err != nil || free == 0 {
+		t.Errorf("GetFreeSpace() = %d, %v, want a positive size", free, err)
 	}
 }
 

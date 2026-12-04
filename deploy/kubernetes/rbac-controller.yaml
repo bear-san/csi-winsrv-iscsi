@@ -1,5 +1,5 @@
-# Based on the upstream RBAC of external-provisioner and external-attacher, without the snapshot and
-# storage capacity rules that this driver does not use.
+# Based on the upstream RBAC of external-provisioner, external-attacher, and external-resizer, without the
+# snapshot and storage capacity rules that this driver does not use.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -76,7 +76,44 @@ roleRef:
   kind: ClusterRole
   name: csi-winsrv-iscsi-attacher
 ---
-# Leader election of both sidecars.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: csi-winsrv-iscsi-resizer
+rules:
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims/status"]
+    verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list", "watch", "create", "update", "patch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattributesclasses"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: csi-winsrv-iscsi-resizer
+subjects:
+  - kind: ServiceAccount
+    name: csi-winsrv-iscsi-controller
+    namespace: csi-winsrv-iscsi
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: csi-winsrv-iscsi-resizer
+---
+# Leader election of the sidecars.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

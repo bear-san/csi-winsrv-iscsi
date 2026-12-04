@@ -48,10 +48,10 @@ func TestClient_CreateVolume(t *testing.T) {
 
 	_, err := c.CreateVolume(
 		t.Context(),
-		&agentv1.CreateVolumeRequest{Name: "pvc-1", CsiName: "pvc-1", CapacityBytes: 1},
+		&agentv1.CreateVolumeRequest{Name: "pvc-1", CsiName: "pvc-1", CapacityBytes: 2 << 30},
 	)
 	if status.Code(err) != codes.AlreadyExists {
-		t.Errorf("CreateVolume() with another size error = %v, want AlreadyExists", err)
+		t.Errorf("CreateVolume() with a larger size error = %v, want AlreadyExists", err)
 	}
 
 	_, err = c.CreateVolume(t.Context(), &agentv1.CreateVolumeRequest{Pool: "hdd", Name: "pvc-2"})
@@ -227,5 +227,82 @@ func TestClient_DefaultPool(t *testing.T) {
 
 	if c.Volume("default", "pvc-1") != nil {
 		t.Error("DeleteVolume() without a pool did not use the first pool")
+	}
+}
+
+func TestClient_ExpandVolume(t *testing.T) {
+	t.Parallel()
+
+	c := fake.New()
+	create(t, c)
+
+	resp, err := c.ExpandVolume(t.Context(), &agentv1.ExpandVolumeRequest{Name: "pvc-1", CapacityBytes: 2 << 30})
+	if err != nil || resp.GetVolume().GetCapacityBytes() != 2<<30 {
+		t.Fatalf("ExpandVolume() = %v, %v, want 2 GiB", resp, err)
+	}
+
+	resp, err = c.ExpandVolume(t.Context(), &agentv1.ExpandVolumeRequest{Name: "pvc-1", CapacityBytes: 1})
+	if err != nil || resp.GetVolume().GetCapacityBytes() != 2<<30 {
+		t.Errorf("ExpandVolume() to a smaller size = %v, %v, want unchanged", resp, err)
+	}
+
+	if again := create(t, c); again.GetCapacityBytes() != 2<<30 {
+		t.Errorf("CreateVolume() after expansion = %v, want the expanded volume", again)
+	}
+
+	_, err = c.ExpandVolume(
+		t.Context(),
+		&agentv1.ExpandVolumeRequest{Name: "pvc-1", CapacityBytes: fake.MaxCapacity + 1},
+	)
+	if status.Code(err) != codes.OutOfRange {
+		t.Errorf("ExpandVolume() above the maximum error = %v, want OutOfRange", err)
+	}
+
+	_, err = c.ExpandVolume(t.Context(), &agentv1.ExpandVolumeRequest{Name: "pvc-2", CapacityBytes: 1})
+	if status.Code(err) != codes.NotFound {
+		t.Errorf("ExpandVolume() of a missing volume error = %v, want NotFound", err)
+	}
+}
+
+func TestClient_ListVolumes(t *testing.T) {
+	t.Parallel()
+
+	c := fake.New("default", "ssd")
+	create(t, c)
+
+	_, err := c.CreateVolume(t.Context(), &agentv1.CreateVolumeRequest{Pool: "ssd", Name: "pvc-0", CsiName: "pvc-0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := c.ListVolumes(t.Context(), &agentv1.ListVolumesRequest{})
+	if err != nil {
+		t.Fatalf("ListVolumes() error = %v", err)
+	}
+
+	var got []string
+	for _, v := range resp.GetVolumes() {
+		got = append(got, v.GetPool()+"/"+v.GetName())
+	}
+
+	if diff := cmp.Diff([]string{"default/pvc-1", "ssd/pvc-0"}, got); diff != "" {
+		t.Errorf("ListVolumes() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestClient_GetCapacity(t *testing.T) {
+	t.Parallel()
+
+	c := fake.New()
+	c.SetFreeBytes(10 << 30)
+
+	resp, err := c.GetCapacity(t.Context(), &agentv1.GetCapacityRequest{})
+	if err != nil || resp.GetAvailableBytes() != 10<<30 || resp.GetMaximumVolumeSizeBytes() != fake.MaxCapacity {
+		t.Errorf("GetCapacity() = %v, %v", resp, err)
+	}
+
+	_, err = c.GetCapacity(t.Context(), &agentv1.GetCapacityRequest{Pool: "nope"})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("GetCapacity() of an unknown pool error = %v, want InvalidArgument", err)
 	}
 }

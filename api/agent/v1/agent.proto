@@ -21,6 +21,12 @@ service AgentService {
   rpc AllowInitiator(AllowInitiatorRequest) returns (AllowInitiatorResponse);
   // DenyInitiator removes an initiator IQN from the target's access list. Succeeds if absent.
   rpc DenyInitiator(DenyInitiatorRequest) returns (DenyInitiatorResponse);
+  // ExpandVolume grows the virtual disk to at least capacity_bytes. It never shrinks a disk.
+  rpc ExpandVolume(ExpandVolumeRequest) returns (ExpandVolumeResponse);
+  // ListVolumes returns every fully provisioned volume in the configured pools.
+  rpc ListVolumes(ListVolumesRequest) returns (ListVolumesResponse);
+  // GetCapacity returns the free space of a pool and the supported volume sizes.
+  rpc GetCapacity(GetCapacityRequest) returns (GetCapacityResponse);
 }
 
 // VhdType is the allocation type of a VHDX file.
@@ -121,3 +127,38 @@ message DenyInitiatorRequest {
 
 // DenyInitiatorResponse is the response of DenyInitiator.
 message DenyInitiatorResponse {}
+
+// ExpandVolumeRequest is the request of ExpandVolume.
+message ExpandVolumeRequest {
+  string pool = 1;
+  string name = 2;
+  int64 capacity_bytes = 3;
+}
+
+// ExpandVolumeResponse is the response of ExpandVolume.
+message ExpandVolumeResponse {
+  Volume volume = 1;
+}
+
+// ListVolumesRequest is the request of ListVolumes.
+message ListVolumesRequest {}
+
+// ListVolumesResponse is the response of ListVolumes.
+message ListVolumesResponse {
+  // volumes are ordered by pool and then by name.
+  repeated Volume volumes = 1;
+}
+
+// GetCapacityRequest is the request of GetCapacity.
+message GetCapacityRequest {
+  // pool defaults to the first pool configured on the agent when empty.
+  string pool = 1;
+}
+
+// GetCapacityResponse is the response of GetCapacity.
+message GetCapacityResponse {
+  // available_bytes is the free space of the NTFS volume that holds the pool.
+  int64 available_bytes = 1;
+  int64 maximum_volume_size_bytes = 2;
+  int64 minimum_volume_size_bytes = 3;
+}

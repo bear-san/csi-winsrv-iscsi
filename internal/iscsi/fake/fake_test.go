@@ -74,3 +74,33 @@ func TestInitiator_SetError(t *testing.T) {
 		t.Errorf("Logout() error = %v", err)
 	}
 }
+
+func TestInitiator_Rescan(t *testing.T) {
+	t.Parallel()
+
+	i := fake.New(nil)
+	a := fake.Session{Target: "iqn.1991-05.com.microsoft:a", Portal: "192.0.2.10:3260"}
+
+	if err := i.Rescan(t.Context(), a.Target, a.Portal); !errors.Is(err, fake.ErrNoSession) {
+		t.Errorf("Rescan() without a session error = %v, want ErrNoSession", err)
+	}
+
+	if err := i.Login(t.Context(), a.Target, a.Portal); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := i.Rescan(t.Context(), a.Target, a.Portal); err != nil {
+		t.Fatalf("Rescan() error = %v", err)
+	}
+
+	if diff := cmp.Diff([]fake.Session{a}, i.Rescans()); diff != "" {
+		t.Errorf("Rescans() mismatch (-want +got):\n%s", diff)
+	}
+
+	injected := errors.New("injected")
+	i.SetError(fake.OpRescan, func(fake.Session) error { return injected })
+
+	if err := i.Rescan(t.Context(), a.Target, a.Portal); !errors.Is(err, injected) {
+		t.Errorf("Rescan() error = %v, want the injected error", err)
+	}
+}

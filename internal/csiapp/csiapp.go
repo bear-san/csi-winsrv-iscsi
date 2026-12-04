@@ -20,13 +20,17 @@ import (
 	"time"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
+	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agentclient"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/driver"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/iqn"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/iscsi"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/metrics"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/mounter"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/orphans"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/stage"
 )
 
@@ -39,6 +43,7 @@ const (
 	defaultHostRoot   = "/host"
 	// shutdownTimeout stays below the default 30 second termination grace period of a Pod.
 	shutdownTimeout = 20 * time.Second
+	orphansTimeout  = 5 * time.Minute
 	// maxNodeIDBytes is the limit the CSI spec recommends for compatibility with older COs.
 	maxNodeIDBytes = 128
 	maxDriverName  = 63
@@ -63,7 +68,7 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case errors.Is(err, errUsage), errors.Is(err, flag.ErrHelp):
 		_, _ = fmt.Fprintln(stderr, err)
-		_, _ = fmt.Fprintln(stderr, "usage: csi-winsrv-iscsi controller|node|version [flags]")
+		_, _ = fmt.Fprintln(stderr, "usage: csi-winsrv-iscsi controller|node|orphans|version [flags]")
 
 		return exitUsage
 	default:
@@ -84,15 +89,37 @@ func Version() string {
 }
 
 type commonFlags struct {
-	endpoint   string
-	driverName string
-	logLevel   string
+	endpoint       string
+	driverName     string
+	logLevel       string
+	metricsAddress string
 }
 
 func (c *commonFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.endpoint, "endpoint", defaultEndpoint, "CSI endpoint (unix:///path)")
 	fs.StringVar(&c.driverName, "driver-name", DefaultDriverName, "CSI driver name")
 	fs.StringVar(&c.logLevel, "log-level", "info", "log level (debug, info, warn, error)")
+	fs.StringVar(&c.metricsAddress, "metrics-address", "",
+		"address to serve Prometheus metrics on, such as :9810 (disabled when empty)")
+}
+
+// withMetrics opens the metrics listener of common, if any, and adds it to opts.
+func withMetrics(ctx context.Context, common commonFlags, opts ServeOptions) (ServeOptions, error) {
+	if common.metricsAddress == "" {
+		return opts, nil
+	}
+
+	var lc net.ListenConfig
+
+	lis, err := lc.Listen(ctx, "tcp", common.metricsAddress)
+	if err != nil {
+		return opts, fmt.Errorf("listen for metrics: %w", err)
+	}
+
+	opts.MetricsListener = lis
+	opts.Registry = metrics.NewRegistry()
+
+	return opts, nil
 }
 
 func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -108,6 +135,8 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return controllerCommand(ctx, args[1:], stdout, stderr)
 	case "node":
 		return nodeCommand(ctx, args[1:], stdout, stderr)
+	case "orphans":
+		return orphansCommand(ctx, args[1:], stdout, stderr)
 	case "version":
 		_, err := fmt.Fprintln(stdout, Version())
 
@@ -161,12 +190,17 @@ func controllerCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 
 	defer func() { _ = agents.Close() }()
 
-	return Serve(ctx, ServeOptions{
+	opts, err := withMetrics(ctx, common, ServeOptions{
 		Endpoint:   common.endpoint,
 		Logger:     logger,
 		Identity:   driver.NewIdentity(common.driverName, Version(), true),
 		Controller: driver.NewController(agents),
 	})
+	if err != nil {
+		return err
+	}
+
+	return Serve(ctx, opts)
 }
 
 func nodeCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -206,12 +240,76 @@ func nodeCommand(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		stage.NewStore(*stateDir),
 	)
 
-	return Serve(ctx, ServeOptions{
+	opts, err := withMetrics(ctx, common, ServeOptions{
 		Endpoint: common.endpoint,
 		Logger:   logger.With(slog.String("nodeID", nodeID)),
 		Identity: driver.NewIdentity(common.driverName, Version(), false),
 		Node:     node,
 	})
+	if err != nil {
+		return err
+	}
+
+	return Serve(ctx, opts)
+}
+
+// orphansCommand reports volumes without PersistentVolumes. It only reads, so that an administrator
+// decides what to delete.
+func orphansCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("orphans", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	configPath := fs.String("config", defaultConfigPath, "path to the controller configuration file")
+	driverName := fs.String("driver-name", DefaultDriverName, "CSI driver name in the PersistentVolumes")
+	pvList := fs.String("pv-list", "-", `output of "kubectl get pv -o json", or - for standard input`)
+	timeout := fs.Duration("timeout", orphansTimeout, "time limit for listing the volumes of all backends")
+
+	err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+
+	pvs, err := readPersistentVolumes(*pvList)
+	if err != nil {
+		return err
+	}
+
+	cfg, err := agentclient.Load(*configPath)
+	if err != nil {
+		return err
+	}
+
+	agents, err := agentclient.Dial(cfg, slog.New(slog.NewTextHandler(stderr, nil)))
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = agents.Close() }()
+
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+
+	report, err := orphans.Find(ctx, agents, pvs, *driverName)
+	if err != nil {
+		return err
+	}
+
+	return orphans.Write(stdout, report)
+}
+
+func readPersistentVolumes(path string) ([]orphans.PersistentVolume, error) {
+	if path == "-" {
+		return orphans.ParsePersistentVolumes(os.Stdin)
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open PersistentVolume list: %w", err)
+	}
+
+	defer func() { _ = f.Close() }()
+
+	return orphans.ParsePersistentVolumes(f)
 }
 
 // readNodeID reads the initiator name used as the node ID; the controller passes it to the agent as is.
@@ -255,6 +353,9 @@ type ServeOptions struct {
 	Identity   csi.IdentityServer
 	Controller csi.ControllerServer
 	Node       csi.NodeServer
+	// MetricsListener serves Registry when both are set. Registry alone still records gRPC metrics.
+	MetricsListener net.Listener
+	Registry        *prometheus.Registry
 }
 
 // Serve serves the CSI services on the UNIX socket of opts.Endpoint until ctx is canceled.
@@ -289,9 +390,40 @@ func listen(ctx context.Context, endpoint string) (net.Listener, error) {
 	return lis, nil
 }
 
-// ServeListener serves the CSI services on lis until ctx is canceled, then stops gracefully.
+// ServeListener serves the CSI services on lis, and metrics when configured, until ctx is canceled.
+// If either server fails, the other is stopped too.
 func ServeListener(ctx context.Context, lis net.Listener, opts ServeOptions) error {
-	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(driver.UnaryInterceptor(opts.Logger)))
+	g, gctx := errgroup.WithContext(ctx)
+
+	g.Go(func() error { return serveCSI(gctx, lis, opts) })
+
+	if opts.MetricsListener != nil && opts.Registry != nil {
+		g.Go(func() error { return metrics.Serve(gctx, opts.MetricsListener, opts.Registry) })
+	}
+
+	err := g.Wait()
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+
+	return nil
+}
+
+func serveCSI(ctx context.Context, lis net.Listener, opts ServeOptions) error {
+	var interceptors []grpc.UnaryServerInterceptor
+
+	if opts.Registry != nil {
+		subsystem := "node"
+		if opts.Controller != nil {
+			subsystem = "controller"
+		}
+
+		// Outermost, so that requests rejected or recovered by the other interceptor are counted too.
+		interceptors = append(interceptors, metrics.NewGRPC(opts.Registry, subsystem).UnaryInterceptor())
+	}
+
+	interceptors = append(interceptors, driver.UnaryInterceptor(opts.Logger))
+	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(interceptors...))
 	csi.RegisterIdentityServer(srv, opts.Identity)
 
 	if opts.Controller != nil {

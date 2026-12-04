@@ -63,6 +63,20 @@ func TestMounter_BindMount(t *testing.T) {
 	}
 }
 
+func TestMounter_MountBlock(t *testing.T) {
+	t.Parallel()
+
+	m, fm := newMounter(t)
+	if err := m.MountBlock("/dev/sdb", "/target", false); err != nil {
+		t.Fatalf("MountBlock() error = %v", err)
+	}
+
+	mps, err := fm.List()
+	if err != nil || len(mps) != 1 || mps[0].Device != "/dev/sdb" || !containsAll(mps[0].Opts, "bind") {
+		t.Errorf("mounts = %+v, %v, want a bind mount of the device", mps, err)
+	}
+}
+
 func TestMounter_UnmountAndDevice(t *testing.T) {
 	t.Parallel()
 

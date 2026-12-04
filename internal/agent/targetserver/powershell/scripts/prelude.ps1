@@ -1,6 +1,11 @@
 $ErrorActionPreference = 'Stop'
 # Progress records would otherwise be serialized to stderr and slow every call.
 $ProgressPreference = 'SilentlyContinue'
+# Without -ComputerName every IscsiTarget cmdlet spends about 5 s before connecting to the local provider,
+# which pushed CreateVolume past the sidecar timeout (Design Doc §16.1 V7).
+$PSDefaultParameterValues['*-IscsiServerTarget:ComputerName'] = 'localhost'
+$PSDefaultParameterValues['*-IscsiVirtualDisk*:ComputerName'] = 'localhost'
+$PSDefaultParameterValues['*-IscsiTargetServerSetting:ComputerName'] = 'localhost'
 $script:CsiFailureCode = $null
 
 function Stop-CsiOperation([string]$Code, [string]$Message) {

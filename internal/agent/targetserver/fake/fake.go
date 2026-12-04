@@ -4,6 +4,7 @@ package fake
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +23,10 @@ const (
 	OpNewVirtualDisk      Op = "NewVirtualDisk"
 	OpRemoveVirtualDisk   Op = "RemoveVirtualDisk"
 	OpDeleteFile          Op = "DeleteFile"
+	OpResizeVirtualDisk   Op = "ResizeVirtualDisk"
+	OpListVirtualDisks    Op = "ListVirtualDisks"
+	OpGetFreeSpace        Op = "GetFreeSpace"
+	OpListTargets         Op = "ListTargets"
 	OpGetTarget           Op = "GetTarget"
 	OpNewTarget           Op = "NewTarget"
 	OpSetTargetInitiators Op = "SetTargetInitiators"
@@ -43,6 +48,7 @@ type Client struct {
 	files   map[string]struct{}
 	targets map[string]targetserver.Target
 	portals []targetserver.Portal
+	free    uint64
 	errs    map[Op]error
 	hook    Hook
 	calls   []Op
@@ -93,6 +99,14 @@ func (c *Client) SetConnected(name string, connected bool) {
 		t.Connected = connected
 		c.targets[key] = t
 	}
+}
+
+// SetFreeSpace sets the bytes GetFreeSpace reports for every path.
+func (c *Client) SetFreeSpace(bytes uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.free = bytes
 }
 
 // PutFile creates a file that no virtual disk refers to.
@@ -220,6 +234,74 @@ func (c *Client) DeleteFile(ctx context.Context, path string) error {
 	delete(c.files, normalize(path))
 
 	return nil
+}
+
+// ResizeVirtualDisk implements [targetserver.Client].
+func (c *Client) ResizeVirtualDisk(ctx context.Context, path string, sizeBytes uint64) error {
+	if err := c.begin(ctx, OpResizeVirtualDisk); err != nil {
+		return err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	key := normalize(path)
+
+	d, ok := c.disks[key]
+	if !ok {
+		return fmt.Errorf("virtual disk %q: %w", path, targetserver.ErrNotFound)
+	}
+
+	d.SizeBytes = sizeBytes
+	c.disks[key] = d
+
+	return nil
+}
+
+// ListVirtualDisks implements [targetserver.Client].
+func (c *Client) ListVirtualDisks(ctx context.Context) ([]targetserver.VirtualDisk, error) {
+	if err := c.begin(ctx, OpListVirtualDisks); err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	disks := make([]targetserver.VirtualDisk, 0, len(c.disks))
+	for _, key := range slices.Sorted(maps.Keys(c.disks)) {
+		disks = append(disks, c.disks[key])
+	}
+
+	return disks, nil
+}
+
+// GetFreeSpace implements [targetserver.Client].
+func (c *Client) GetFreeSpace(ctx context.Context, _ string) (uint64, error) {
+	if err := c.begin(ctx, OpGetFreeSpace); err != nil {
+		return 0, err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.free, nil
+}
+
+// ListTargets implements [targetserver.Client].
+func (c *Client) ListTargets(ctx context.Context) ([]targetserver.Target, error) {
+	if err := c.begin(ctx, OpListTargets); err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	targets := make([]targetserver.Target, 0, len(c.targets))
+	for _, key := range slices.Sorted(maps.Keys(c.targets)) {
+		targets = append(targets, *cloneTarget(c.targets[key]))
+	}
+
+	return targets, nil
 }
 
 // GetTarget implements [targetserver.Client].

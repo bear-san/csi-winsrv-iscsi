@@ -4,7 +4,7 @@
 
 **Windows Server の iSCSI Target Server** を Kubernetes のストレージとして使う CSI ドライバ。PersistentVolume がプロビジョニングされると、Windows Server 上に VHDX と専用の iSCSI ターゲットを作る。Pod が動くノードはそのターゲットにログインし、ボリュームをマウントする。
 
-> **ステータス: 開発中、未リリース。** Agent（マイルストーン M1）は実機の Windows Server で結合テストを通過している。Controller と Node Plugin（M2）は [csi-sanity](https://github.com/kubernetes-csi/csi-test) を通過し、実クラスタでも動作を確認済み（PVC の作成、Pod からのマウント、削除）。
+> **ステータス: 開発中、未リリース。** Agent（マイルストーン M1）は実機の Windows Server で結合テストを通過している。Controller と Node Plugin（M2）は [csi-sanity](https://github.com/kubernetes-csi/csi-test) を通過し、実クラスタでも動作を確認済み（PVC の作成、Pod からのマウント、削除）。M3（拡張、raw ブロック、容量、メトリクス、孤児検出）は実装済みで csi-sanity を通過している。外部ストレージ E2E スイートの実クラスタでの実行はまだ。
 
 ## アーキテクチャ
 
@@ -37,14 +37,17 @@ flowchart LR
 
 - ボリュームの動的プロビジョニングと削除（VHDX は容量可変 / 固定）
 - アタッチとデタッチ、イニシエータ IQN によるノード単位のアクセス制御
-- ext4 と xfs のファイルシステム、`ReadWriteOnce`
+- ext4 と xfs のファイルシステム、および raw ブロックボリューム。`ReadWriteOnce`
+- オンラインでのボリューム拡張
+- 容量の報告（`GetCapacity`）、ボリュームの一覧、kubelet 向けのボリューム統計
+- Controller、Node Plugin、Agent からの Prometheus メトリクス
+- PersistentVolume から参照されないボリュームを報告する `csi-winsrv-iscsi orphans`
 - 複数の Windows Server（backend）と、サーバーごとの複数の VHDX 配置ディレクトリ（pool）
 - 冪等な操作。途中で失敗しても、リトライで正しい状態に収束する
 - Controller と Agent の間の mTLS。証明書は再起動なしでローテーションできる
 
 今後の予定（[マイルストーン](docs/design.md#14-マイルストーン)）:
 
-- **M3**: ボリュームの拡張、raw ブロック、容量の報告、メトリクス
 - **M4**: CHAP、スナップショットとクローン、マルチパス
 
 ## 動作要件
@@ -80,6 +83,7 @@ CSI ドライバ名は `winsrv-iscsi.csi.in-forest.cloud`。配布物は次の�
 
 - **ツールのバージョン固定**: golangci-lint と GoReleaser は、`Makefile` で固定したバージョンを `bin/` に入れて使う。
 - **csi-sanity**: `go test` の中で実行される（`internal/driver/sanity_test.go`）。
+- **外部ストレージ E2E**: [test/e2e/testdriver.yaml](test/e2e/testdriver.yaml) が Kubernetes の E2E スイート向けのドライバ定義。先に StorageClass `winsrv-iscsi` を作ってから、クラスタに対して `e2e.test -ginkgo.focus='External.Storage' -storage.testdriver=test/e2e/testdriver.yaml` を実行する。
 - **Agent の結合テスト**: iSCSI Target Server の役割を入れた Windows Server が必要。管理者として起動したシェルで実行する。
 
   ```powershell

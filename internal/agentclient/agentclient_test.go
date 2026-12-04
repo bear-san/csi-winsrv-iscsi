@@ -7,6 +7,8 @@ import (
 	"net"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
@@ -161,10 +163,14 @@ func TestDial_InvalidTLS(t *testing.T) {
 func TestNewSet(t *testing.T) {
 	t.Parallel()
 
-	set := agentclient.NewSet(map[string]agentclient.Agent{"winsrv01": {}})
+	set := agentclient.NewSet(map[string]agentclient.Agent{"winsrv02": {}, "winsrv01": {}})
 
 	if _, err := set.Resolve("winsrv01"); err != nil {
 		t.Errorf("Resolve() error = %v", err)
+	}
+
+	if diff := cmp.Diff([]string{"winsrv01", "winsrv02"}, set.Backends()); diff != "" {
+		t.Errorf("Backends() mismatch (-want +got):\n%s", diff)
 	}
 
 	if err := set.Close(); err != nil {

@@ -63,6 +63,17 @@ spec:
           volumeMounts:
             - name: socket-dir
               mountPath: /csi
+        - name: csi-resizer
+          image: registry.k8s.io/sig-storage/csi-resizer:v2.3.1
+          args:
+            - --csi-address=/csi/csi.sock
+            - --leader-election
+            - --timeout=60s
+          securityContext: *restricted
+          resources: *sidecarResources
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
         - name: liveness-probe
           image: registry.k8s.io/sig-storage/livenessprobe:v2.20.1
           args:
@@ -79,10 +90,13 @@ spec:
             - controller
             - --endpoint=unix:///csi/csi.sock
             - --config=/etc/csi-winsrv-iscsi/config/controller.yaml
+            - --metrics-address=:9810
           securityContext: *restricted
           ports:
             - name: healthz
               containerPort: 9808
+            - name: metrics
+              containerPort: 9810
           livenessProbe:
             httpGet:
               path: /healthz

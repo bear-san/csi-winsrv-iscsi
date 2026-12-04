@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,10 +22,12 @@ import (
 	"google.golang.org/grpc/status"
 
 	agentv1 "github.com/bear-san/csi-winsrv-iscsi/api/agent/v1"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/agentmetrics"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/app"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/config"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver/fake"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/metrics"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/testutil/testpki"
 )
 
@@ -285,7 +289,8 @@ func writeConfig(t *testing.T, env agentEnv, extra string) string {
 func TestMain_Run(t *testing.T) {
 	t.Parallel()
 
-	path := writeConfig(t, newEnv(t), "")
+	// Extra lines continue the log section, so metrics starts a new top-level key.
+	path := writeConfig(t, newEnv(t), "metrics:\n  listen: 127.0.0.1:0\n")
 
 	// The agent runs until the context ends, which stands in for a stop signal.
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -315,6 +320,7 @@ func TestMain_RunErrors(t *testing.T) {
 	tests := map[string][]string{
 		"missing config": {"run", "--config", filepath.Join(t.TempDir(), "missing.yaml")},
 		"bad log level":  {"run", "--config", writeConfig(t, env, "  level: loud\n")},
+		"bad metrics":    {"run", "--config", writeConfig(t, env, "metrics:\n  listen: 256.0.0.1:1\n")},
 	}
 
 	for name, args := range tests {
@@ -353,4 +359,70 @@ func TestMain_ServiceCommandsUnsupported(t *testing.T) {
 	if code := app.Main(t.Context(), missing, &stdout, &stderr); code != 1 {
 		t.Errorf("Main(install with missing config) = %d, want 1", code)
 	}
+}
+
+func TestServeListener_Metrics(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	env.config.Metrics.RefreshInterval = time.Hour
+	lis, metricsLis := listen(t), listen(t)
+	reg := metrics.NewRegistry()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+
+	go func() {
+		done <- app.ServeListener(ctx, app.Options{
+			Config:          env.config,
+			Logger:          slog.New(slog.DiscardHandler),
+			Client:          fake.New(),
+			Listener:        lis,
+			Registry:        reg,
+			Metrics:         agentmetrics.New(reg),
+			MetricsListener: metricsLis,
+		})
+	}()
+
+	c := env.dial(t, lis.Addr().String(), clientName)
+
+	if _, err := c.GetInfo(t.Context(), &agentv1.GetInfoRequest{}); err != nil {
+		t.Fatalf("GetInfo() error = %v", err)
+	}
+
+	body := scrape(t, "http://"+metricsLis.Addr().String()+metrics.Path)
+
+	// The inventory gauges are not checked here because the first refresh races with the scrape.
+	want := `csi_winsrv_iscsi_agent_grpc_requests_total{code="OK",method="/csiwinsrviscsi.agent.v1.AgentService/GetInfo"} 1`
+	if !strings.Contains(body, want) {
+		t.Errorf("metrics lack %s:\n%s", want, body)
+	}
+
+	cancel()
+
+	if err := <-done; err != nil {
+		t.Errorf("ServeListener() error = %v", err)
+	}
+}
+
+func scrape(t *testing.T, url string) string {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s error = %v", url, err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(body)
 }

@@ -47,7 +47,7 @@ Node Plugin は、ホストの `iscsiadm` と `iscsid` をそのまま使う。�
 
 - **Windows Server への到達性**: ノードから Agent の iSCSI ポータル（既定 3260/tcp）に到達できること。
 - **kubelet のルートディレクトリ**: `/var/lib/kubelet` であること。k0s や MicroK8s など別の場所を使うディストリビューションでは、[node.yaml](../deploy/kubernetes/node.yaml) の hostPath と `--kubelet-registration-path` を書き換える。
-- **ヘルスチェック用ポート**: Node Plugin は `hostNetwork` で動くため、ノードのポート 9818 と 9819 を使う。ほかのプロセスが使っていないこと。
+- **ポート**: Node Plugin は `hostNetwork` で動くため、ノードのポート 9817（メトリクス）、9818、9819（ヘルスチェック）を使う。ほかのプロセスが使っていないこと。
 
 ## 2. 証明書を用意する
 
@@ -142,7 +142,7 @@ kubectl apply -k deploy/kubernetes
 - Namespace `csi-winsrv-iscsi`（Pod Security は `privileged`。Node Plugin が特権コンテナとホストの名前空間を使うため）
 - CSIDriver `winsrv-iscsi.csi.in-forest.cloud`
 - Controller の ServiceAccount と RBAC
-- Controller の Deployment（external-provisioner、external-attacher、livenessprobe を含む）
+- Controller の Deployment（external-provisioner、external-attacher、external-resizer、livenessprobe を含む）
 - Node Plugin の DaemonSet（node-driver-registrar、livenessprobe を含む）
 
 起動を確認する。
@@ -171,7 +171,7 @@ parameters:
   csi.storage.k8s.io/fstype: ext4
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
-allowVolumeExpansion: false
+allowVolumeExpansion: true
 ```
 
 | パラメータ | 必須 | 説明 |
@@ -183,9 +183,9 @@ allowVolumeExpansion: false
 
 - **パラメータの検証**: これ以外のパラメータを書くと、PVC の作成が `InvalidArgument` で失敗する。`csi.storage.k8s.io/` で始まるものは例外で、サイドカーが付けるため無視する。
 - **アクセスモード**: `ReadWriteOnce` だけ使える。`ReadWriteMany`、`ReadOnlyMany` などの複数ノードのモードと、`ReadWriteOncePod` には対応しない。
-- **ボリュームモード**: ファイルシステムのボリュームのみ使える。raw ブロック（`volumeMode: Block`）は未対応。
+- **ボリュームモード**: ファイルシステムのボリュームと raw ブロック（`volumeMode: Block`）の両方が使える。
 - **容量の単位**: 容量は MiB 単位に切り上げる。最小は 4 MiB、指定がなければ 1 GiB。上限は Agent の `limits.maxVolumeSizeBytes`。
-- **拡張**: ボリュームの拡張は未実装（M3）のため、`allowVolumeExpansion` は `false` にしておく。
+- **拡張**: `allowVolumeExpansion: true` のとき、PVC の `resources.requests.storage` を増やすと拡張できる。Windows Server 側で VHDX が大きくなり、ノードがセッションを再スキャンしてファイルシステムを広げる。Pod が使用中でもよい。縮小はできない。
 
 ## 6. 動作を確認する
 
@@ -225,6 +225,32 @@ spec:
 - **Pod**: Pod が `Running` になり、ノードで `sudo iscsiadm -m session` にそのターゲットが出ている。
 
 Pod と PVC を削除すると、ノードのログアウト、アクセス許可の解除、ターゲットと VHDX の削除がこの順に行われる。
+
+## 7. メトリクス
+
+Controller はポート 9810、Node Plugin は各ノードのポート 9817 で Prometheus のメトリクスを公開する（`--metrics-address`。どちらのコンテナもポート名は `metrics`）。PodMonitor や独自の scrape 設定で収集する。
+
+| メトリクス | 内容 |
+|---|---|
+| `csi_winsrv_iscsi_controller_grpc_requests_total`、`csi_winsrv_iscsi_node_grpc_requests_total` | メソッドとステータスコードごとの CSI 呼び出し数 |
+| `csi_winsrv_iscsi_controller_grpc_request_duration_seconds`、`csi_winsrv_iscsi_node_grpc_request_duration_seconds` | メソッドごとの CSI 呼び出しの所要時間 |
+
+Go ランタイムとプロセスのメトリクスも出る。Agent のメトリクスは [setup-windows_ja.md](setup-windows_ja.md#メトリクス) を参照。
+
+## 8. 孤児ボリュームを探す
+
+PersistentVolume を手で消した場合などに、Windows Server 側にボリュームが残ることがある。`csi-winsrv-iscsi orphans` は、全 backend のボリュームと PersistentVolume を突き合わせ、食い違いを両方向とも表示する。読み取りだけを行い、削除はしない（判断は管理者に任せる）。
+
+設定と証明書がそろっている Controller の Pod の中で実行する。
+
+```bash
+kubectl get pv -o json | kubectl -n csi-winsrv-iscsi exec -i deploy/csi-winsrv-iscsi-controller -c csi-winsrv-iscsi -- \
+  csi-winsrv-iscsi orphans --config=/etc/csi-winsrv-iscsi/config/controller.yaml
+```
+
+- **ORPHANED VOLUME**: このドライバのどの PersistentVolume からも参照されていない Agent 上のボリューム。使われていないことを確かめてから、Windows Server でターゲットと VHDX を削除する。
+- **PERSISTENT VOLUME**: ボリュームが見つからない PersistentVolume と、その理由。
+- **対象外**: 作成が途中で止まったもの（ターゲットのない VHDX など）は Agent の一覧に出ないため、表示されない。
 
 ## トラブルシューティング
 

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -91,6 +92,10 @@ func assertCall(t *testing.T, r *fakeRunner, cmdlet string, params map[string]an
 	got := r.calls[0]
 	if !strings.Contains(got.script, "function Invoke-CsiOperation") {
 		t.Error("script does not include the prelude")
+	}
+
+	if !strings.Contains(got.script, "ComputerName'] = 'localhost'") {
+		t.Error("script does not direct the IscsiTarget cmdlets to localhost")
 	}
 
 	if !strings.Contains(got.script, cmdlet) {
@@ -438,5 +443,100 @@ func TestClient_UsesLastResult(t *testing.T) {
 
 	if _, err := c.GetTarget(t.Context(), targetName); err != nil {
 		t.Errorf("GetTarget() error = %v, want the last result to be used", err)
+	}
+}
+
+func TestClient_ResizeVirtualDisk(t *testing.T) {
+	t.Parallel()
+
+	c, r := newClient(t, ok(t, nil))
+
+	if err := c.ResizeVirtualDisk(t.Context(), diskPath, 2<<30); err != nil {
+		t.Fatalf("ResizeVirtualDisk() error = %v", err)
+	}
+
+	assertCall(t, r, "Resize-IscsiVirtualDisk -Path $Params.path", map[string]any{
+		"path":      diskPath,
+		"sizeBytes": "2147483648",
+	})
+}
+
+func TestClient_ListVirtualDisks(t *testing.T) {
+	t.Parallel()
+
+	c, r := newClient(t, ok(t, map[string]any{"disks": []map[string]any{diskResult()}}))
+
+	got, err := c.ListVirtualDisks(t.Context())
+	if err != nil {
+		t.Fatalf("ListVirtualDisks() error = %v", err)
+	}
+
+	if len(got) != 1 || got[0].Path != diskPath {
+		t.Errorf("ListVirtualDisks() = %v", got)
+	}
+
+	assertCall(t, r, "Get-IscsiVirtualDisk", map[string]any{})
+}
+
+func TestClient_ListTargets(t *testing.T) {
+	t.Parallel()
+
+	c, r := newClient(t, ok(t, map[string]any{"targets": []map[string]any{targetResult()}}))
+
+	got, err := c.ListTargets(t.Context())
+	if err != nil {
+		t.Fatalf("ListTargets() error = %v", err)
+	}
+
+	if len(got) != 1 || got[0].Name != targetName {
+		t.Errorf("ListTargets() = %v", got)
+	}
+
+	assertCall(t, r, "Get-IscsiServerTarget", map[string]any{})
+}
+
+func TestClient_GetFreeSpace(t *testing.T) {
+	t.Parallel()
+
+	c, r := newClient(t, ok(t, map[string]any{"freeBytes": "18446744073709551615"}))
+
+	got, err := c.GetFreeSpace(t.Context(), diskPath)
+	if err != nil {
+		t.Fatalf("GetFreeSpace() error = %v", err)
+	}
+
+	if got != 18446744073709551615 {
+		t.Errorf("GetFreeSpace() = %d", got)
+	}
+
+	assertCall(t, r, "AvailableFreeSpace", map[string]any{"path": diskPath})
+}
+
+func TestClient_Observer(t *testing.T) {
+	t.Parallel()
+
+	type observed struct {
+		op  string
+		err error
+	}
+
+	var got []observed
+
+	r := &fakeRunner{stdout: output(t, map[string]any{"ok": false, "code": "NotFound", "message": "absent"})}
+
+	c, err := powershell.New(r, slog.New(slog.DiscardHandler), powershell.WithObserver(
+		func(op string, _ time.Duration, err error) { got = append(got, observed{op: op, err: err}) },
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = c.GetTarget(t.Context(), targetName)
+	if !errors.Is(err, targetserver.ErrNotFound) {
+		t.Fatalf("GetTarget() error = %v, want ErrNotFound", err)
+	}
+
+	if len(got) != 1 || got[0].op != "get-target" || !errors.Is(got[0].err, targetserver.ErrNotFound) {
+		t.Errorf("observed %+v, want one get-target failing with ErrNotFound", got)
 	}
 }

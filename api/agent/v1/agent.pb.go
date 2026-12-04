@@ -859,6 +859,303 @@ func (*DenyInitiatorResponse) Descriptor() ([]byte, []int) {
 	return file_agent_v1_agent_proto_rawDescGZIP(), []int{13}
 }
 
+// ExpandVolumeRequest is the request of ExpandVolume.
+type ExpandVolumeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Pool          string                 `protobuf:"bytes,1,opt,name=pool,proto3" json:"pool,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	CapacityBytes int64                  `protobuf:"varint,3,opt,name=capacity_bytes,json=capacityBytes,proto3" json:"capacity_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExpandVolumeRequest) Reset() {
+	*x = ExpandVolumeRequest{}
+	mi := &file_agent_v1_agent_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExpandVolumeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExpandVolumeRequest) ProtoMessage() {}
+
+func (x *ExpandVolumeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExpandVolumeRequest.ProtoReflect.Descriptor instead.
+func (*ExpandVolumeRequest) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ExpandVolumeRequest) GetPool() string {
+	if x != nil {
+		return x.Pool
+	}
+	return ""
+}
+
+func (x *ExpandVolumeRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ExpandVolumeRequest) GetCapacityBytes() int64 {
+	if x != nil {
+		return x.CapacityBytes
+	}
+	return 0
+}
+
+// ExpandVolumeResponse is the response of ExpandVolume.
+type ExpandVolumeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Volume        *Volume                `protobuf:"bytes,1,opt,name=volume,proto3" json:"volume,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExpandVolumeResponse) Reset() {
+	*x = ExpandVolumeResponse{}
+	mi := &file_agent_v1_agent_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExpandVolumeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExpandVolumeResponse) ProtoMessage() {}
+
+func (x *ExpandVolumeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExpandVolumeResponse.ProtoReflect.Descriptor instead.
+func (*ExpandVolumeResponse) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ExpandVolumeResponse) GetVolume() *Volume {
+	if x != nil {
+		return x.Volume
+	}
+	return nil
+}
+
+// ListVolumesRequest is the request of ListVolumes.
+type ListVolumesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListVolumesRequest) Reset() {
+	*x = ListVolumesRequest{}
+	mi := &file_agent_v1_agent_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListVolumesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListVolumesRequest) ProtoMessage() {}
+
+func (x *ListVolumesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListVolumesRequest.ProtoReflect.Descriptor instead.
+func (*ListVolumesRequest) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{16}
+}
+
+// ListVolumesResponse is the response of ListVolumes.
+type ListVolumesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// volumes are ordered by pool and then by name.
+	Volumes       []*Volume `protobuf:"bytes,1,rep,name=volumes,proto3" json:"volumes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListVolumesResponse) Reset() {
+	*x = ListVolumesResponse{}
+	mi := &file_agent_v1_agent_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListVolumesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListVolumesResponse) ProtoMessage() {}
+
+func (x *ListVolumesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListVolumesResponse.ProtoReflect.Descriptor instead.
+func (*ListVolumesResponse) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ListVolumesResponse) GetVolumes() []*Volume {
+	if x != nil {
+		return x.Volumes
+	}
+	return nil
+}
+
+// GetCapacityRequest is the request of GetCapacity.
+type GetCapacityRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// pool defaults to the first pool configured on the agent when empty.
+	Pool          string `protobuf:"bytes,1,opt,name=pool,proto3" json:"pool,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetCapacityRequest) Reset() {
+	*x = GetCapacityRequest{}
+	mi := &file_agent_v1_agent_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetCapacityRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetCapacityRequest) ProtoMessage() {}
+
+func (x *GetCapacityRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetCapacityRequest.ProtoReflect.Descriptor instead.
+func (*GetCapacityRequest) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *GetCapacityRequest) GetPool() string {
+	if x != nil {
+		return x.Pool
+	}
+	return ""
+}
+
+// GetCapacityResponse is the response of GetCapacity.
+type GetCapacityResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// available_bytes is the free space of the NTFS volume that holds the pool.
+	AvailableBytes         int64 `protobuf:"varint,1,opt,name=available_bytes,json=availableBytes,proto3" json:"available_bytes,omitempty"`
+	MaximumVolumeSizeBytes int64 `protobuf:"varint,2,opt,name=maximum_volume_size_bytes,json=maximumVolumeSizeBytes,proto3" json:"maximum_volume_size_bytes,omitempty"`
+	MinimumVolumeSizeBytes int64 `protobuf:"varint,3,opt,name=minimum_volume_size_bytes,json=minimumVolumeSizeBytes,proto3" json:"minimum_volume_size_bytes,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *GetCapacityResponse) Reset() {
+	*x = GetCapacityResponse{}
+	mi := &file_agent_v1_agent_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetCapacityResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetCapacityResponse) ProtoMessage() {}
+
+func (x *GetCapacityResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetCapacityResponse.ProtoReflect.Descriptor instead.
+func (*GetCapacityResponse) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *GetCapacityResponse) GetAvailableBytes() int64 {
+	if x != nil {
+		return x.AvailableBytes
+	}
+	return 0
+}
+
+func (x *GetCapacityResponse) GetMaximumVolumeSizeBytes() int64 {
+	if x != nil {
+		return x.MaximumVolumeSizeBytes
+	}
+	return 0
+}
+
+func (x *GetCapacityResponse) GetMinimumVolumeSizeBytes() int64 {
+	if x != nil {
+		return x.MinimumVolumeSizeBytes
+	}
+	return 0
+}
+
 var File_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_agent_v1_agent_proto_rawDesc = "" +
@@ -912,18 +1209,36 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x04pool\x18\x01 \x01(\tR\x04pool\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12#\n" +
 	"\rinitiator_iqn\x18\x03 \x01(\tR\finitiatorIqn\"\x17\n" +
-	"\x15DenyInitiatorResponse*M\n" +
+	"\x15DenyInitiatorResponse\"d\n" +
+	"\x13ExpandVolumeRequest\x12\x12\n" +
+	"\x04pool\x18\x01 \x01(\tR\x04pool\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12%\n" +
+	"\x0ecapacity_bytes\x18\x03 \x01(\x03R\rcapacityBytes\"O\n" +
+	"\x14ExpandVolumeResponse\x127\n" +
+	"\x06volume\x18\x01 \x01(\v2\x1f.csiwinsrviscsi.agent.v1.VolumeR\x06volume\"\x14\n" +
+	"\x12ListVolumesRequest\"P\n" +
+	"\x13ListVolumesResponse\x129\n" +
+	"\avolumes\x18\x01 \x03(\v2\x1f.csiwinsrviscsi.agent.v1.VolumeR\avolumes\"(\n" +
+	"\x12GetCapacityRequest\x12\x12\n" +
+	"\x04pool\x18\x01 \x01(\tR\x04pool\"\xb4\x01\n" +
+	"\x13GetCapacityResponse\x12'\n" +
+	"\x0favailable_bytes\x18\x01 \x01(\x03R\x0eavailableBytes\x129\n" +
+	"\x19maximum_volume_size_bytes\x18\x02 \x01(\x03R\x16maximumVolumeSizeBytes\x129\n" +
+	"\x19minimum_volume_size_bytes\x18\x03 \x01(\x03R\x16minimumVolumeSizeBytes*M\n" +
 	"\aVhdType\x12\x18\n" +
 	"\x14VHD_TYPE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10VHD_TYPE_DYNAMIC\x10\x01\x12\x12\n" +
-	"\x0eVHD_TYPE_FIXED\x10\x022\x8d\x05\n" +
+	"\x0eVHD_TYPE_FIXED\x10\x022\xce\a\n" +
 	"\fAgentService\x12\\\n" +
 	"\aGetInfo\x12'.csiwinsrviscsi.agent.v1.GetInfoRequest\x1a(.csiwinsrviscsi.agent.v1.GetInfoResponse\x12k\n" +
 	"\fCreateVolume\x12,.csiwinsrviscsi.agent.v1.CreateVolumeRequest\x1a-.csiwinsrviscsi.agent.v1.CreateVolumeResponse\x12b\n" +
 	"\tGetVolume\x12).csiwinsrviscsi.agent.v1.GetVolumeRequest\x1a*.csiwinsrviscsi.agent.v1.GetVolumeResponse\x12k\n" +
 	"\fDeleteVolume\x12,.csiwinsrviscsi.agent.v1.DeleteVolumeRequest\x1a-.csiwinsrviscsi.agent.v1.DeleteVolumeResponse\x12q\n" +
 	"\x0eAllowInitiator\x12..csiwinsrviscsi.agent.v1.AllowInitiatorRequest\x1a/.csiwinsrviscsi.agent.v1.AllowInitiatorResponse\x12n\n" +
-	"\rDenyInitiator\x12-.csiwinsrviscsi.agent.v1.DenyInitiatorRequest\x1a..csiwinsrviscsi.agent.v1.DenyInitiatorResponseB;Z9github.com/bear-san/csi-winsrv-iscsi/api/agent/v1;agentv1b\x06proto3"
+	"\rDenyInitiator\x12-.csiwinsrviscsi.agent.v1.DenyInitiatorRequest\x1a..csiwinsrviscsi.agent.v1.DenyInitiatorResponse\x12k\n" +
+	"\fExpandVolume\x12,.csiwinsrviscsi.agent.v1.ExpandVolumeRequest\x1a-.csiwinsrviscsi.agent.v1.ExpandVolumeResponse\x12h\n" +
+	"\vListVolumes\x12+.csiwinsrviscsi.agent.v1.ListVolumesRequest\x1a,.csiwinsrviscsi.agent.v1.ListVolumesResponse\x12h\n" +
+	"\vGetCapacity\x12+.csiwinsrviscsi.agent.v1.GetCapacityRequest\x1a,.csiwinsrviscsi.agent.v1.GetCapacityResponseB;Z9github.com/bear-san/csi-winsrv-iscsi/api/agent/v1;agentv1b\x06proto3"
 
 var (
 	file_agent_v1_agent_proto_rawDescOnce sync.Once
@@ -938,7 +1253,7 @@ func file_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_agent_v1_agent_proto_goTypes = []any{
 	(VhdType)(0),                   // 0: csiwinsrviscsi.agent.v1.VhdType
 	(*Volume)(nil),                 // 1: csiwinsrviscsi.agent.v1.Volume
@@ -955,6 +1270,12 @@ var file_agent_v1_agent_proto_goTypes = []any{
 	(*AllowInitiatorResponse)(nil), // 12: csiwinsrviscsi.agent.v1.AllowInitiatorResponse
 	(*DenyInitiatorRequest)(nil),   // 13: csiwinsrviscsi.agent.v1.DenyInitiatorRequest
 	(*DenyInitiatorResponse)(nil),  // 14: csiwinsrviscsi.agent.v1.DenyInitiatorResponse
+	(*ExpandVolumeRequest)(nil),    // 15: csiwinsrviscsi.agent.v1.ExpandVolumeRequest
+	(*ExpandVolumeResponse)(nil),   // 16: csiwinsrviscsi.agent.v1.ExpandVolumeResponse
+	(*ListVolumesRequest)(nil),     // 17: csiwinsrviscsi.agent.v1.ListVolumesRequest
+	(*ListVolumesResponse)(nil),    // 18: csiwinsrviscsi.agent.v1.ListVolumesResponse
+	(*GetCapacityRequest)(nil),     // 19: csiwinsrviscsi.agent.v1.GetCapacityRequest
+	(*GetCapacityResponse)(nil),    // 20: csiwinsrviscsi.agent.v1.GetCapacityResponse
 }
 var file_agent_v1_agent_proto_depIdxs = []int32{
 	0,  // 0: csiwinsrviscsi.agent.v1.Volume.vhd_type:type_name -> csiwinsrviscsi.agent.v1.VhdType
@@ -963,23 +1284,31 @@ var file_agent_v1_agent_proto_depIdxs = []int32{
 	1,  // 3: csiwinsrviscsi.agent.v1.CreateVolumeResponse.volume:type_name -> csiwinsrviscsi.agent.v1.Volume
 	1,  // 4: csiwinsrviscsi.agent.v1.GetVolumeResponse.volume:type_name -> csiwinsrviscsi.agent.v1.Volume
 	1,  // 5: csiwinsrviscsi.agent.v1.AllowInitiatorResponse.volume:type_name -> csiwinsrviscsi.agent.v1.Volume
-	3,  // 6: csiwinsrviscsi.agent.v1.AgentService.GetInfo:input_type -> csiwinsrviscsi.agent.v1.GetInfoRequest
-	5,  // 7: csiwinsrviscsi.agent.v1.AgentService.CreateVolume:input_type -> csiwinsrviscsi.agent.v1.CreateVolumeRequest
-	7,  // 8: csiwinsrviscsi.agent.v1.AgentService.GetVolume:input_type -> csiwinsrviscsi.agent.v1.GetVolumeRequest
-	9,  // 9: csiwinsrviscsi.agent.v1.AgentService.DeleteVolume:input_type -> csiwinsrviscsi.agent.v1.DeleteVolumeRequest
-	11, // 10: csiwinsrviscsi.agent.v1.AgentService.AllowInitiator:input_type -> csiwinsrviscsi.agent.v1.AllowInitiatorRequest
-	13, // 11: csiwinsrviscsi.agent.v1.AgentService.DenyInitiator:input_type -> csiwinsrviscsi.agent.v1.DenyInitiatorRequest
-	4,  // 12: csiwinsrviscsi.agent.v1.AgentService.GetInfo:output_type -> csiwinsrviscsi.agent.v1.GetInfoResponse
-	6,  // 13: csiwinsrviscsi.agent.v1.AgentService.CreateVolume:output_type -> csiwinsrviscsi.agent.v1.CreateVolumeResponse
-	8,  // 14: csiwinsrviscsi.agent.v1.AgentService.GetVolume:output_type -> csiwinsrviscsi.agent.v1.GetVolumeResponse
-	10, // 15: csiwinsrviscsi.agent.v1.AgentService.DeleteVolume:output_type -> csiwinsrviscsi.agent.v1.DeleteVolumeResponse
-	12, // 16: csiwinsrviscsi.agent.v1.AgentService.AllowInitiator:output_type -> csiwinsrviscsi.agent.v1.AllowInitiatorResponse
-	14, // 17: csiwinsrviscsi.agent.v1.AgentService.DenyInitiator:output_type -> csiwinsrviscsi.agent.v1.DenyInitiatorResponse
-	12, // [12:18] is the sub-list for method output_type
-	6,  // [6:12] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	1,  // 6: csiwinsrviscsi.agent.v1.ExpandVolumeResponse.volume:type_name -> csiwinsrviscsi.agent.v1.Volume
+	1,  // 7: csiwinsrviscsi.agent.v1.ListVolumesResponse.volumes:type_name -> csiwinsrviscsi.agent.v1.Volume
+	3,  // 8: csiwinsrviscsi.agent.v1.AgentService.GetInfo:input_type -> csiwinsrviscsi.agent.v1.GetInfoRequest
+	5,  // 9: csiwinsrviscsi.agent.v1.AgentService.CreateVolume:input_type -> csiwinsrviscsi.agent.v1.CreateVolumeRequest
+	7,  // 10: csiwinsrviscsi.agent.v1.AgentService.GetVolume:input_type -> csiwinsrviscsi.agent.v1.GetVolumeRequest
+	9,  // 11: csiwinsrviscsi.agent.v1.AgentService.DeleteVolume:input_type -> csiwinsrviscsi.agent.v1.DeleteVolumeRequest
+	11, // 12: csiwinsrviscsi.agent.v1.AgentService.AllowInitiator:input_type -> csiwinsrviscsi.agent.v1.AllowInitiatorRequest
+	13, // 13: csiwinsrviscsi.agent.v1.AgentService.DenyInitiator:input_type -> csiwinsrviscsi.agent.v1.DenyInitiatorRequest
+	15, // 14: csiwinsrviscsi.agent.v1.AgentService.ExpandVolume:input_type -> csiwinsrviscsi.agent.v1.ExpandVolumeRequest
+	17, // 15: csiwinsrviscsi.agent.v1.AgentService.ListVolumes:input_type -> csiwinsrviscsi.agent.v1.ListVolumesRequest
+	19, // 16: csiwinsrviscsi.agent.v1.AgentService.GetCapacity:input_type -> csiwinsrviscsi.agent.v1.GetCapacityRequest
+	4,  // 17: csiwinsrviscsi.agent.v1.AgentService.GetInfo:output_type -> csiwinsrviscsi.agent.v1.GetInfoResponse
+	6,  // 18: csiwinsrviscsi.agent.v1.AgentService.CreateVolume:output_type -> csiwinsrviscsi.agent.v1.CreateVolumeResponse
+	8,  // 19: csiwinsrviscsi.agent.v1.AgentService.GetVolume:output_type -> csiwinsrviscsi.agent.v1.GetVolumeResponse
+	10, // 20: csiwinsrviscsi.agent.v1.AgentService.DeleteVolume:output_type -> csiwinsrviscsi.agent.v1.DeleteVolumeResponse
+	12, // 21: csiwinsrviscsi.agent.v1.AgentService.AllowInitiator:output_type -> csiwinsrviscsi.agent.v1.AllowInitiatorResponse
+	14, // 22: csiwinsrviscsi.agent.v1.AgentService.DenyInitiator:output_type -> csiwinsrviscsi.agent.v1.DenyInitiatorResponse
+	16, // 23: csiwinsrviscsi.agent.v1.AgentService.ExpandVolume:output_type -> csiwinsrviscsi.agent.v1.ExpandVolumeResponse
+	18, // 24: csiwinsrviscsi.agent.v1.AgentService.ListVolumes:output_type -> csiwinsrviscsi.agent.v1.ListVolumesResponse
+	20, // 25: csiwinsrviscsi.agent.v1.AgentService.GetCapacity:output_type -> csiwinsrviscsi.agent.v1.GetCapacityResponse
+	17, // [17:26] is the sub-list for method output_type
+	8,  // [8:17] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_agent_v1_agent_proto_init() }
@@ -993,7 +1322,7 @@ func file_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agent_v1_agent_proto_rawDesc), len(file_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   14,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

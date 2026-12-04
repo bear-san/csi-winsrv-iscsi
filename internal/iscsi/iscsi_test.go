@@ -121,6 +121,29 @@ func TestClient_Logout_Errors(t *testing.T) {
 	}
 }
 
+func TestClient_Rescan(t *testing.T) {
+	t.Parallel()
+
+	r := &recordingRunner{}
+
+	err := iscsi.New(r).Rescan(t.Context(), target, portal)
+	if err != nil {
+		t.Fatalf("Rescan() error = %v", err)
+	}
+
+	want := []string{"--mode node --targetname " + target + " --portal " + portal + " --rescan"}
+	if diff := cmp.Diff(want, r.calls); diff != "" {
+		t.Errorf("iscsiadm calls mismatch (-want +got):\n%s", diff)
+	}
+
+	failure := &iscsi.ExitError{Code: iscsi.ExitNoObjectsFound}
+	r = &recordingRunner{fail: map[string]error{"--rescan": failure}}
+
+	if err = iscsi.New(r).Rescan(t.Context(), target, portal); !errors.Is(err, failure) {
+		t.Errorf("Rescan() error = %v, want the iscsiadm failure, since a missing session cannot be rescanned", err)
+	}
+}
+
 func TestExitError(t *testing.T) {
 	t.Parallel()
 

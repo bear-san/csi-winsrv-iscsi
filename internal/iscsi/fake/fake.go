@@ -3,6 +3,8 @@ package fake
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"sync"
 )
@@ -14,7 +16,11 @@ type Op string
 const (
 	OpLogin  Op = "Login"
 	OpLogout Op = "Logout"
+	OpRescan Op = "Rescan"
 )
+
+// ErrNoSession is returned when rescanning a target without a session.
+var ErrNoSession = errors.New("no session")
 
 // Session is a target logged in to through a portal.
 type Session struct {
@@ -28,6 +34,7 @@ type Initiator struct {
 
 	mu       sync.Mutex
 	sessions []Session
+	rescans  []Session
 	errors   map[Op]func(Session) error
 }
 
@@ -88,6 +95,35 @@ func (i *Initiator) Logout(_ context.Context, target, portal string) error {
 	defer i.mu.Unlock()
 
 	i.sessions = slices.DeleteFunc(i.sessions, func(x Session) bool { return x == s })
+
+	return nil
+}
+
+// Rescans returns the sessions rescanned so far, in order.
+func (i *Initiator) Rescans() []Session {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
+	return slices.Clone(i.rescans)
+}
+
+// Rescan rescans the session to target through portal. It fails without a session, as iscsiadm does.
+func (i *Initiator) Rescan(_ context.Context, target, portal string) error {
+	s := Session{Target: target, Portal: portal}
+
+	err := i.inject(OpRescan, s)
+	if err != nil {
+		return err
+	}
+
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
+	if !slices.Contains(i.sessions, s) {
+		return fmt.Errorf("%w: %s through %s", ErrNoSession, target, portal)
+	}
+
+	i.rescans = append(i.rescans, s)
 
 	return nil
 }

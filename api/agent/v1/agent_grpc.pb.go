@@ -25,6 +25,9 @@ const (
 	AgentService_DeleteVolume_FullMethodName   = "/csiwinsrviscsi.agent.v1.AgentService/DeleteVolume"
 	AgentService_AllowInitiator_FullMethodName = "/csiwinsrviscsi.agent.v1.AgentService/AllowInitiator"
 	AgentService_DenyInitiator_FullMethodName  = "/csiwinsrviscsi.agent.v1.AgentService/DenyInitiator"
+	AgentService_ExpandVolume_FullMethodName   = "/csiwinsrviscsi.agent.v1.AgentService/ExpandVolume"
+	AgentService_ListVolumes_FullMethodName    = "/csiwinsrviscsi.agent.v1.AgentService/ListVolumes"
+	AgentService_GetCapacity_FullMethodName    = "/csiwinsrviscsi.agent.v1.AgentService/GetCapacity"
 )
 
 // AgentServiceClient is the client API for AgentService service.
@@ -48,6 +51,12 @@ type AgentServiceClient interface {
 	AllowInitiator(ctx context.Context, in *AllowInitiatorRequest, opts ...grpc.CallOption) (*AllowInitiatorResponse, error)
 	// DenyInitiator removes an initiator IQN from the target's access list. Succeeds if absent.
 	DenyInitiator(ctx context.Context, in *DenyInitiatorRequest, opts ...grpc.CallOption) (*DenyInitiatorResponse, error)
+	// ExpandVolume grows the virtual disk to at least capacity_bytes. It never shrinks a disk.
+	ExpandVolume(ctx context.Context, in *ExpandVolumeRequest, opts ...grpc.CallOption) (*ExpandVolumeResponse, error)
+	// ListVolumes returns every fully provisioned volume in the configured pools.
+	ListVolumes(ctx context.Context, in *ListVolumesRequest, opts ...grpc.CallOption) (*ListVolumesResponse, error)
+	// GetCapacity returns the free space of a pool and the supported volume sizes.
+	GetCapacity(ctx context.Context, in *GetCapacityRequest, opts ...grpc.CallOption) (*GetCapacityResponse, error)
 }
 
 type agentServiceClient struct {
@@ -118,6 +127,36 @@ func (c *agentServiceClient) DenyInitiator(ctx context.Context, in *DenyInitiato
 	return out, nil
 }
 
+func (c *agentServiceClient) ExpandVolume(ctx context.Context, in *ExpandVolumeRequest, opts ...grpc.CallOption) (*ExpandVolumeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExpandVolumeResponse)
+	err := c.cc.Invoke(ctx, AgentService_ExpandVolume_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentServiceClient) ListVolumes(ctx context.Context, in *ListVolumesRequest, opts ...grpc.CallOption) (*ListVolumesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListVolumesResponse)
+	err := c.cc.Invoke(ctx, AgentService_ListVolumes_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentServiceClient) GetCapacity(ctx context.Context, in *GetCapacityRequest, opts ...grpc.CallOption) (*GetCapacityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetCapacityResponse)
+	err := c.cc.Invoke(ctx, AgentService_GetCapacity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentServiceServer is the server API for AgentService service.
 // All implementations must embed UnimplementedAgentServiceServer
 // for forward compatibility.
@@ -139,6 +178,12 @@ type AgentServiceServer interface {
 	AllowInitiator(context.Context, *AllowInitiatorRequest) (*AllowInitiatorResponse, error)
 	// DenyInitiator removes an initiator IQN from the target's access list. Succeeds if absent.
 	DenyInitiator(context.Context, *DenyInitiatorRequest) (*DenyInitiatorResponse, error)
+	// ExpandVolume grows the virtual disk to at least capacity_bytes. It never shrinks a disk.
+	ExpandVolume(context.Context, *ExpandVolumeRequest) (*ExpandVolumeResponse, error)
+	// ListVolumes returns every fully provisioned volume in the configured pools.
+	ListVolumes(context.Context, *ListVolumesRequest) (*ListVolumesResponse, error)
+	// GetCapacity returns the free space of a pool and the supported volume sizes.
+	GetCapacity(context.Context, *GetCapacityRequest) (*GetCapacityResponse, error)
 	mustEmbedUnimplementedAgentServiceServer()
 }
 
@@ -166,6 +211,15 @@ func (UnimplementedAgentServiceServer) AllowInitiator(context.Context, *AllowIni
 }
 func (UnimplementedAgentServiceServer) DenyInitiator(context.Context, *DenyInitiatorRequest) (*DenyInitiatorResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DenyInitiator not implemented")
+}
+func (UnimplementedAgentServiceServer) ExpandVolume(context.Context, *ExpandVolumeRequest) (*ExpandVolumeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExpandVolume not implemented")
+}
+func (UnimplementedAgentServiceServer) ListVolumes(context.Context, *ListVolumesRequest) (*ListVolumesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListVolumes not implemented")
+}
+func (UnimplementedAgentServiceServer) GetCapacity(context.Context, *GetCapacityRequest) (*GetCapacityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetCapacity not implemented")
 }
 func (UnimplementedAgentServiceServer) mustEmbedUnimplementedAgentServiceServer() {}
 func (UnimplementedAgentServiceServer) testEmbeddedByValue()                      {}
@@ -296,6 +350,60 @@ func _AgentService_DenyInitiator_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentService_ExpandVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExpandVolumeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).ExpandVolume(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_ExpandVolume_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).ExpandVolume(ctx, req.(*ExpandVolumeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentService_ListVolumes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListVolumesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).ListVolumes(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_ListVolumes_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).ListVolumes(ctx, req.(*ListVolumesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentService_GetCapacity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetCapacityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).GetCapacity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_GetCapacity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).GetCapacity(ctx, req.(*GetCapacityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AgentService_ServiceDesc is the grpc.ServiceDesc for AgentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -326,6 +434,18 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DenyInitiator",
 			Handler:    _AgentService_DenyInitiator_Handler,
+		},
+		{
+			MethodName: "ExpandVolume",
+			Handler:    _AgentService_ExpandVolume_Handler,
+		},
+		{
+			MethodName: "ListVolumes",
+			Handler:    _AgentService_ListVolumes_Handler,
+		},
+		{
+			MethodName: "GetCapacity",
+			Handler:    _AgentService_GetCapacity_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

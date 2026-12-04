@@ -40,6 +40,10 @@ const (
 	opNewVirtualDisk      = "new-virtual-disk"
 	opRemoveVirtualDisk   = "remove-virtual-disk"
 	opDeleteFile          = "delete-file"
+	opResizeVirtualDisk   = "resize-virtual-disk"
+	opListVirtualDisks    = "list-virtual-disks"
+	opGetFreeSpace        = "get-free-space"
+	opListTargets         = "list-targets"
 	opGetTarget           = "get-target"
 	opNewTarget           = "new-target"
 	opSetTargetInitiators = "set-target-initiators"
@@ -115,12 +119,24 @@ type Client struct {
 	runner  Runner
 	logger  *slog.Logger
 	scripts map[string]string
+	observe Observer
+}
+
+// Observer is told the outcome of every operation, for example to record metrics.
+type Observer func(op string, elapsed time.Duration, err error)
+
+// Option configures a [Client].
+type Option func(*Client)
+
+// WithObserver makes the client report every operation to observe.
+func WithObserver(observe Observer) Option {
+	return func(c *Client) { c.observe = observe }
 }
 
 var _ targetserver.Client = (*Client)(nil)
 
 // New returns a Client that runs scripts with runner.
-func New(runner Runner, logger *slog.Logger) (*Client, error) {
+func New(runner Runner, logger *slog.Logger, opts ...Option) (*Client, error) {
 	prelude, err := scripts.ReadFile("scripts/prelude.ps1")
 	if err != nil {
 		return nil, fmt.Errorf("read prelude: %w", err)
@@ -128,7 +144,9 @@ func New(runner Runner, logger *slog.Logger) (*Client, error) {
 
 	ops := []string{
 		opCheckPrerequisites, opGetPortals, opGetVirtualDisk, opNewVirtualDisk, opRemoveVirtualDisk, opDeleteFile,
-		opGetTarget, opNewTarget, opSetTargetInitiators, opRemoveTarget, opAddLUNMapping, opRemoveLUNMapping,
+		opResizeVirtualDisk, opListVirtualDisks, opGetFreeSpace,
+		opGetTarget, opNewTarget, opSetTargetInitiators, opRemoveTarget, opListTargets,
+		opAddLUNMapping, opRemoveLUNMapping,
 	}
 
 	built := make(map[string]string, len(ops))
@@ -152,7 +170,12 @@ func New(runner Runner, logger *slog.Logger) (*Client, error) {
 		built[op] = script
 	}
 
-	return &Client{runner: runner, logger: logger, scripts: built}, nil
+	c := &Client{runner: runner, logger: logger, scripts: built}
+	for _, opt := range opts {
+		opt(c)
+	}
+
+	return c, nil
 }
 
 // CheckPrerequisites implements [targetserver.Client].
@@ -208,6 +231,56 @@ func (c *Client) DeleteFile(ctx context.Context, path string) error {
 	return err
 }
 
+// ResizeVirtualDisk implements [targetserver.Client].
+func (c *Client) ResizeVirtualDisk(ctx context.Context, path string, sizeBytes uint64) error {
+	_, err := c.run(ctx, opResizeVirtualDisk, resizeParams{Path: path, SizeBytes: strconv.FormatUint(sizeBytes, 10)})
+
+	return err
+}
+
+// ListVirtualDisks implements [targetserver.Client].
+func (c *Client) ListVirtualDisks(ctx context.Context) ([]targetserver.VirtualDisk, error) {
+	type result struct {
+		Disks []targetserver.VirtualDisk `json:"disks"`
+	}
+
+	r, err := invoke[result](ctx, c, opListVirtualDisks, struct{}{})
+	if err != nil {
+		return nil, err
+	}
+
+	return r.Disks, nil
+}
+
+// GetFreeSpace implements [targetserver.Client].
+func (c *Client) GetFreeSpace(ctx context.Context, path string) (uint64, error) {
+	type result struct {
+		// A string avoids precision loss for UInt64 in JSON.
+		FreeBytes uint64 `json:"freeBytes,string"`
+	}
+
+	r, err := invoke[result](ctx, c, opGetFreeSpace, pathParams{Path: path})
+	if err != nil {
+		return 0, err
+	}
+
+	return r.FreeBytes, nil
+}
+
+// ListTargets implements [targetserver.Client].
+func (c *Client) ListTargets(ctx context.Context) ([]targetserver.Target, error) {
+	type result struct {
+		Targets []targetserver.Target `json:"targets"`
+	}
+
+	r, err := invoke[result](ctx, c, opListTargets, struct{}{})
+	if err != nil {
+		return nil, err
+	}
+
+	return r.Targets, nil
+}
+
 // GetTarget implements [targetserver.Client].
 func (c *Client) GetTarget(ctx context.Context, name string) (*targetserver.Target, error) {
 	return invoke[*targetserver.Target](ctx, c, opGetTarget, nameParams{Name: name})
@@ -254,6 +327,11 @@ func (c *Client) RemoveLUNMapping(ctx context.Context, targetName, path string) 
 
 type pathParams struct {
 	Path string `json:"path"`
+}
+
+type resizeParams struct {
+	Path      string `json:"path"`
+	SizeBytes string `json:"sizeBytes"`
 }
 
 type nameParams struct {
@@ -309,15 +387,27 @@ func invoke[T any](ctx context.Context, c *Client, op string, params any) (T, er
 }
 
 func (c *Client) run(ctx context.Context, op string, params any) (json.RawMessage, error) {
+	start := time.Now()
+	result, err := c.runOnce(ctx, op, params)
+	elapsed := time.Since(start)
+
+	c.logger.DebugContext(ctx, "powershell operation finished",
+		slog.String("op", op), slog.Duration("duration", elapsed))
+
+	if c.observe != nil {
+		c.observe(op, elapsed, err)
+	}
+
+	return result, err
+}
+
+func (c *Client) runOnce(ctx context.Context, op string, params any) (json.RawMessage, error) {
 	input, err := json.Marshal(params)
 	if err != nil {
 		return nil, fmt.Errorf("%s: encode parameters: %w", op, err)
 	}
 
-	start := time.Now()
 	stdout, runErr := c.runner.Run(ctx, c.scripts[op], []byte(base64.StdEncoding.EncodeToString(input)))
-	c.logger.DebugContext(ctx, "powershell operation finished",
-		slog.String("op", op), slog.Duration("duration", time.Since(start)))
 
 	env, parseErr := parseOutput(stdout)
 	if parseErr != nil {
