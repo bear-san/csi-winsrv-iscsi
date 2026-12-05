@@ -11,6 +11,7 @@ import (
 
 	agentv1 "github.com/bear-san/csi-winsrv-iscsi/api/agent/v1"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agentclient"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/iqn"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/keylock"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/volumeid"
@@ -225,6 +226,11 @@ func (c *Controller) ControllerPublishVolume(
 		return nil, err
 	}
 
+	auth, err := chap.FromSecrets(req.GetSecrets())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "secrets: %v", err)
+	}
+
 	id, agent, err := c.lookup(req.GetVolumeId())
 	if err != nil {
 		return nil, err
@@ -247,12 +253,20 @@ func (c *Controller) ControllerPublishVolume(
 		Name:         id.Name,
 		InitiatorIqn: req.GetNodeId(),
 		Exclusive:    true,
+		Chap:         toProtoCredentials(auth.Initiator),
+		ReverseChap:  toProtoCredentials(auth.Target),
 	})
 	if err != nil {
 		return nil, agentError(id.Backend, err)
 	}
 
 	v := resp.GetVolume()
+
+	// An agent that predates CHAP ignores the credentials and would leave the target open to any login.
+	if v.GetChapEnabled() != auth.Enabled() || v.GetReverseChapEnabled() != auth.Mutual() {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"backend %s did not apply the requested CHAP settings; upgrade its agent", id.Backend)
+	}
 
 	portals := agent.Portals
 	if len(portals) == 0 {
@@ -268,6 +282,15 @@ func (c *Controller) ControllerPublishVolume(
 		PublishPortals:   strings.Join(portals, portalSeparator),
 		PublishLUN:       strconv.FormatUint(uint64(v.GetLun()), 10),
 	}}, nil
+}
+
+// toProtoCredentials returns nil for an unset credential, which the agent reads as "disabled".
+func toProtoCredentials(c chap.Credential) *agentv1.ChapCredentials {
+	if c.IsZero() {
+		return nil
+	}
+
+	return &agentv1.ChapCredentials{Username: c.Username, Secret: c.Secret}
 }
 
 // ControllerUnpublishVolume implements [csi.ControllerServer].

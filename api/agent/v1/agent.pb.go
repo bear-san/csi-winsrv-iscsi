@@ -86,9 +86,13 @@ type Volume struct {
 	Lun           uint32   `protobuf:"varint,8,opt,name=lun,proto3" json:"lun,omitempty"`
 	InitiatorIqns []string `protobuf:"bytes,9,rep,name=initiator_iqns,json=initiatorIqns,proto3" json:"initiator_iqns,omitempty"`
 	// connected reports whether any initiator currently has a session to the target.
-	Connected     bool `protobuf:"varint,10,opt,name=connected,proto3" json:"connected,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Connected bool `protobuf:"varint,10,opt,name=connected,proto3" json:"connected,omitempty"`
+	// chap_enabled reports whether the target requires initiators to authenticate with CHAP.
+	ChapEnabled bool `protobuf:"varint,11,opt,name=chap_enabled,json=chapEnabled,proto3" json:"chap_enabled,omitempty"`
+	// reverse_chap_enabled reports whether the target authenticates itself to initiators (mutual CHAP).
+	ReverseChapEnabled bool `protobuf:"varint,12,opt,name=reverse_chap_enabled,json=reverseChapEnabled,proto3" json:"reverse_chap_enabled,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Volume) Reset() {
@@ -191,6 +195,75 @@ func (x *Volume) GetConnected() bool {
 	return false
 }
 
+func (x *Volume) GetChapEnabled() bool {
+	if x != nil {
+		return x.ChapEnabled
+	}
+	return false
+}
+
+func (x *Volume) GetReverseChapEnabled() bool {
+	if x != nil {
+		return x.ReverseChapEnabled
+	}
+	return false
+}
+
+// ChapCredentials is a CHAP user name and secret.
+//
+// Messages that carry it must not be logged.
+type ChapCredentials struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Username      string                 `protobuf:"bytes,1,opt,name=username,proto3" json:"username,omitempty"`
+	Secret        string                 `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChapCredentials) Reset() {
+	*x = ChapCredentials{}
+	mi := &file_agent_v1_agent_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChapCredentials) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChapCredentials) ProtoMessage() {}
+
+func (x *ChapCredentials) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_v1_agent_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChapCredentials.ProtoReflect.Descriptor instead.
+func (*ChapCredentials) Descriptor() ([]byte, []int) {
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ChapCredentials) GetUsername() string {
+	if x != nil {
+		return x.Username
+	}
+	return ""
+}
+
+func (x *ChapCredentials) GetSecret() string {
+	if x != nil {
+		return x.Secret
+	}
+	return ""
+}
+
 // Pool is a directory on the Windows Server that holds VHDX files.
 type Pool struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -201,7 +274,7 @@ type Pool struct {
 
 func (x *Pool) Reset() {
 	*x = Pool{}
-	mi := &file_agent_v1_agent_proto_msgTypes[1]
+	mi := &file_agent_v1_agent_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -213,7 +286,7 @@ func (x *Pool) String() string {
 func (*Pool) ProtoMessage() {}
 
 func (x *Pool) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[1]
+	mi := &file_agent_v1_agent_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -226,7 +299,7 @@ func (x *Pool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pool.ProtoReflect.Descriptor instead.
 func (*Pool) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{1}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Pool) GetName() string {
@@ -245,7 +318,7 @@ type GetInfoRequest struct {
 
 func (x *GetInfoRequest) Reset() {
 	*x = GetInfoRequest{}
-	mi := &file_agent_v1_agent_proto_msgTypes[2]
+	mi := &file_agent_v1_agent_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -257,7 +330,7 @@ func (x *GetInfoRequest) String() string {
 func (*GetInfoRequest) ProtoMessage() {}
 
 func (x *GetInfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[2]
+	mi := &file_agent_v1_agent_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -270,7 +343,7 @@ func (x *GetInfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInfoRequest.ProtoReflect.Descriptor instead.
 func (*GetInfoRequest) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{2}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{3}
 }
 
 // GetInfoResponse is the response of GetInfo.
@@ -285,7 +358,7 @@ type GetInfoResponse struct {
 
 func (x *GetInfoResponse) Reset() {
 	*x = GetInfoResponse{}
-	mi := &file_agent_v1_agent_proto_msgTypes[3]
+	mi := &file_agent_v1_agent_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -297,7 +370,7 @@ func (x *GetInfoResponse) String() string {
 func (*GetInfoResponse) ProtoMessage() {}
 
 func (x *GetInfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[3]
+	mi := &file_agent_v1_agent_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -310,7 +383,7 @@ func (x *GetInfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInfoResponse.ProtoReflect.Descriptor instead.
 func (*GetInfoResponse) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{3}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetInfoResponse) GetVersion() string {
@@ -350,7 +423,7 @@ type CreateVolumeRequest struct {
 
 func (x *CreateVolumeRequest) Reset() {
 	*x = CreateVolumeRequest{}
-	mi := &file_agent_v1_agent_proto_msgTypes[4]
+	mi := &file_agent_v1_agent_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -362,7 +435,7 @@ func (x *CreateVolumeRequest) String() string {
 func (*CreateVolumeRequest) ProtoMessage() {}
 
 func (x *CreateVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[4]
+	mi := &file_agent_v1_agent_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -375,7 +448,7 @@ func (x *CreateVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateVolumeRequest.ProtoReflect.Descriptor instead.
 func (*CreateVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{4}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreateVolumeRequest) GetPool() string {
@@ -423,7 +496,7 @@ type CreateVolumeResponse struct {
 
 func (x *CreateVolumeResponse) Reset() {
 	*x = CreateVolumeResponse{}
-	mi := &file_agent_v1_agent_proto_msgTypes[5]
+	mi := &file_agent_v1_agent_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -435,7 +508,7 @@ func (x *CreateVolumeResponse) String() string {
 func (*CreateVolumeResponse) ProtoMessage() {}
 
 func (x *CreateVolumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[5]
+	mi := &file_agent_v1_agent_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -448,7 +521,7 @@ func (x *CreateVolumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateVolumeResponse.ProtoReflect.Descriptor instead.
 func (*CreateVolumeResponse) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{5}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateVolumeResponse) GetVolume() *Volume {
@@ -469,7 +542,7 @@ type GetVolumeRequest struct {
 
 func (x *GetVolumeRequest) Reset() {
 	*x = GetVolumeRequest{}
-	mi := &file_agent_v1_agent_proto_msgTypes[6]
+	mi := &file_agent_v1_agent_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -481,7 +554,7 @@ func (x *GetVolumeRequest) String() string {
 func (*GetVolumeRequest) ProtoMessage() {}
 
 func (x *GetVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[6]
+	mi := &file_agent_v1_agent_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -494,7 +567,7 @@ func (x *GetVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVolumeRequest.ProtoReflect.Descriptor instead.
 func (*GetVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{6}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GetVolumeRequest) GetPool() string {
@@ -521,7 +594,7 @@ type GetVolumeResponse struct {
 
 func (x *GetVolumeResponse) Reset() {
 	*x = GetVolumeResponse{}
-	mi := &file_agent_v1_agent_proto_msgTypes[7]
+	mi := &file_agent_v1_agent_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -533,7 +606,7 @@ func (x *GetVolumeResponse) String() string {
 func (*GetVolumeResponse) ProtoMessage() {}
 
 func (x *GetVolumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[7]
+	mi := &file_agent_v1_agent_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -546,7 +619,7 @@ func (x *GetVolumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVolumeResponse.ProtoReflect.Descriptor instead.
 func (*GetVolumeResponse) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{7}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GetVolumeResponse) GetVolume() *Volume {
@@ -567,7 +640,7 @@ type DeleteVolumeRequest struct {
 
 func (x *DeleteVolumeRequest) Reset() {
 	*x = DeleteVolumeRequest{}
-	mi := &file_agent_v1_agent_proto_msgTypes[8]
+	mi := &file_agent_v1_agent_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -579,7 +652,7 @@ func (x *DeleteVolumeRequest) String() string {
 func (*DeleteVolumeRequest) ProtoMessage() {}
 
 func (x *DeleteVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[8]
+	mi := &file_agent_v1_agent_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -592,7 +665,7 @@ func (x *DeleteVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteVolumeRequest.ProtoReflect.Descriptor instead.
 func (*DeleteVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{8}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *DeleteVolumeRequest) GetPool() string {
@@ -618,7 +691,7 @@ type DeleteVolumeResponse struct {
 
 func (x *DeleteVolumeResponse) Reset() {
 	*x = DeleteVolumeResponse{}
-	mi := &file_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_agent_v1_agent_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -630,7 +703,7 @@ func (x *DeleteVolumeResponse) String() string {
 func (*DeleteVolumeResponse) ProtoMessage() {}
 
 func (x *DeleteVolumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[9]
+	mi := &file_agent_v1_agent_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -643,7 +716,7 @@ func (x *DeleteVolumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteVolumeResponse.ProtoReflect.Descriptor instead.
 func (*DeleteVolumeResponse) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{9}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{10}
 }
 
 // AllowInitiatorRequest is the request of AllowInitiator.
@@ -653,14 +726,19 @@ type AllowInitiatorRequest struct {
 	Name         string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	InitiatorIqn string                 `protobuf:"bytes,3,opt,name=initiator_iqn,json=initiatorIqn,proto3" json:"initiator_iqn,omitempty"`
 	// exclusive makes the call fail with FAILED_PRECONDITION if another initiator is already allowed.
-	Exclusive     bool `protobuf:"varint,4,opt,name=exclusive,proto3" json:"exclusive,omitempty"`
+	Exclusive bool `protobuf:"varint,4,opt,name=exclusive,proto3" json:"exclusive,omitempty"`
+	// chap makes the target require CHAP with these credentials. When unset, CHAP is disabled.
+	// An agent that predates this field ignores it; callers detect that through Volume.chap_enabled.
+	Chap *ChapCredentials `protobuf:"bytes,5,opt,name=chap,proto3" json:"chap,omitempty"`
+	// reverse_chap makes the target authenticate itself with these credentials. It requires chap.
+	ReverseChap   *ChapCredentials `protobuf:"bytes,6,opt,name=reverse_chap,json=reverseChap,proto3" json:"reverse_chap,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AllowInitiatorRequest) Reset() {
 	*x = AllowInitiatorRequest{}
-	mi := &file_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_agent_v1_agent_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -672,7 +750,7 @@ func (x *AllowInitiatorRequest) String() string {
 func (*AllowInitiatorRequest) ProtoMessage() {}
 
 func (x *AllowInitiatorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[10]
+	mi := &file_agent_v1_agent_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -685,7 +763,7 @@ func (x *AllowInitiatorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AllowInitiatorRequest.ProtoReflect.Descriptor instead.
 func (*AllowInitiatorRequest) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{10}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *AllowInitiatorRequest) GetPool() string {
@@ -716,6 +794,20 @@ func (x *AllowInitiatorRequest) GetExclusive() bool {
 	return false
 }
 
+func (x *AllowInitiatorRequest) GetChap() *ChapCredentials {
+	if x != nil {
+		return x.Chap
+	}
+	return nil
+}
+
+func (x *AllowInitiatorRequest) GetReverseChap() *ChapCredentials {
+	if x != nil {
+		return x.ReverseChap
+	}
+	return nil
+}
+
 // AllowInitiatorResponse is the response of AllowInitiator.
 type AllowInitiatorResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -726,7 +818,7 @@ type AllowInitiatorResponse struct {
 
 func (x *AllowInitiatorResponse) Reset() {
 	*x = AllowInitiatorResponse{}
-	mi := &file_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_agent_v1_agent_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -738,7 +830,7 @@ func (x *AllowInitiatorResponse) String() string {
 func (*AllowInitiatorResponse) ProtoMessage() {}
 
 func (x *AllowInitiatorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[11]
+	mi := &file_agent_v1_agent_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -751,7 +843,7 @@ func (x *AllowInitiatorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AllowInitiatorResponse.ProtoReflect.Descriptor instead.
 func (*AllowInitiatorResponse) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{11}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *AllowInitiatorResponse) GetVolume() *Volume {
@@ -773,7 +865,7 @@ type DenyInitiatorRequest struct {
 
 func (x *DenyInitiatorRequest) Reset() {
 	*x = DenyInitiatorRequest{}
-	mi := &file_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_agent_v1_agent_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -785,7 +877,7 @@ func (x *DenyInitiatorRequest) String() string {
 func (*DenyInitiatorRequest) ProtoMessage() {}
 
 func (x *DenyInitiatorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[12]
+	mi := &file_agent_v1_agent_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -798,7 +890,7 @@ func (x *DenyInitiatorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DenyInitiatorRequest.ProtoReflect.Descriptor instead.
 func (*DenyInitiatorRequest) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{12}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *DenyInitiatorRequest) GetPool() string {
@@ -831,7 +923,7 @@ type DenyInitiatorResponse struct {
 
 func (x *DenyInitiatorResponse) Reset() {
 	*x = DenyInitiatorResponse{}
-	mi := &file_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_agent_v1_agent_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -843,7 +935,7 @@ func (x *DenyInitiatorResponse) String() string {
 func (*DenyInitiatorResponse) ProtoMessage() {}
 
 func (x *DenyInitiatorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_agent_v1_agent_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -856,7 +948,7 @@ func (x *DenyInitiatorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DenyInitiatorResponse.ProtoReflect.Descriptor instead.
 func (*DenyInitiatorResponse) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{14}
 }
 
 // ExpandVolumeRequest is the request of ExpandVolume.
@@ -871,7 +963,7 @@ type ExpandVolumeRequest struct {
 
 func (x *ExpandVolumeRequest) Reset() {
 	*x = ExpandVolumeRequest{}
-	mi := &file_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_agent_v1_agent_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -883,7 +975,7 @@ func (x *ExpandVolumeRequest) String() string {
 func (*ExpandVolumeRequest) ProtoMessage() {}
 
 func (x *ExpandVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_agent_v1_agent_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -896,7 +988,7 @@ func (x *ExpandVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExpandVolumeRequest.ProtoReflect.Descriptor instead.
 func (*ExpandVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ExpandVolumeRequest) GetPool() string {
@@ -930,7 +1022,7 @@ type ExpandVolumeResponse struct {
 
 func (x *ExpandVolumeResponse) Reset() {
 	*x = ExpandVolumeResponse{}
-	mi := &file_agent_v1_agent_proto_msgTypes[15]
+	mi := &file_agent_v1_agent_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -942,7 +1034,7 @@ func (x *ExpandVolumeResponse) String() string {
 func (*ExpandVolumeResponse) ProtoMessage() {}
 
 func (x *ExpandVolumeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[15]
+	mi := &file_agent_v1_agent_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -955,7 +1047,7 @@ func (x *ExpandVolumeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExpandVolumeResponse.ProtoReflect.Descriptor instead.
 func (*ExpandVolumeResponse) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{15}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ExpandVolumeResponse) GetVolume() *Volume {
@@ -974,7 +1066,7 @@ type ListVolumesRequest struct {
 
 func (x *ListVolumesRequest) Reset() {
 	*x = ListVolumesRequest{}
-	mi := &file_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_agent_v1_agent_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -986,7 +1078,7 @@ func (x *ListVolumesRequest) String() string {
 func (*ListVolumesRequest) ProtoMessage() {}
 
 func (x *ListVolumesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_agent_v1_agent_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -999,7 +1091,7 @@ func (x *ListVolumesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListVolumesRequest.ProtoReflect.Descriptor instead.
 func (*ListVolumesRequest) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{16}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{17}
 }
 
 // ListVolumesResponse is the response of ListVolumes.
@@ -1013,7 +1105,7 @@ type ListVolumesResponse struct {
 
 func (x *ListVolumesResponse) Reset() {
 	*x = ListVolumesResponse{}
-	mi := &file_agent_v1_agent_proto_msgTypes[17]
+	mi := &file_agent_v1_agent_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1025,7 +1117,7 @@ func (x *ListVolumesResponse) String() string {
 func (*ListVolumesResponse) ProtoMessage() {}
 
 func (x *ListVolumesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[17]
+	mi := &file_agent_v1_agent_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1038,7 +1130,7 @@ func (x *ListVolumesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListVolumesResponse.ProtoReflect.Descriptor instead.
 func (*ListVolumesResponse) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{17}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ListVolumesResponse) GetVolumes() []*Volume {
@@ -1059,7 +1151,7 @@ type GetCapacityRequest struct {
 
 func (x *GetCapacityRequest) Reset() {
 	*x = GetCapacityRequest{}
-	mi := &file_agent_v1_agent_proto_msgTypes[18]
+	mi := &file_agent_v1_agent_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1071,7 +1163,7 @@ func (x *GetCapacityRequest) String() string {
 func (*GetCapacityRequest) ProtoMessage() {}
 
 func (x *GetCapacityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[18]
+	mi := &file_agent_v1_agent_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1084,7 +1176,7 @@ func (x *GetCapacityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCapacityRequest.ProtoReflect.Descriptor instead.
 func (*GetCapacityRequest) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{18}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetCapacityRequest) GetPool() string {
@@ -1107,7 +1199,7 @@ type GetCapacityResponse struct {
 
 func (x *GetCapacityResponse) Reset() {
 	*x = GetCapacityResponse{}
-	mi := &file_agent_v1_agent_proto_msgTypes[19]
+	mi := &file_agent_v1_agent_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1119,7 +1211,7 @@ func (x *GetCapacityResponse) String() string {
 func (*GetCapacityResponse) ProtoMessage() {}
 
 func (x *GetCapacityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_v1_agent_proto_msgTypes[19]
+	mi := &file_agent_v1_agent_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1132,7 +1224,7 @@ func (x *GetCapacityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCapacityResponse.ProtoReflect.Descriptor instead.
 func (*GetCapacityResponse) Descriptor() ([]byte, []int) {
-	return file_agent_v1_agent_proto_rawDescGZIP(), []int{19}
+	return file_agent_v1_agent_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetCapacityResponse) GetAvailableBytes() int64 {
@@ -1160,7 +1252,7 @@ var File_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
-	"\x14agent/v1/agent.proto\x12\x17csiwinsrviscsi.agent.v1\"\xbf\x02\n" +
+	"\x14agent/v1/agent.proto\x12\x17csiwinsrviscsi.agent.v1\"\x94\x03\n" +
 	"\x06Volume\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\tR\x04pool\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
@@ -1173,7 +1265,12 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x03lun\x18\b \x01(\rR\x03lun\x12%\n" +
 	"\x0einitiator_iqns\x18\t \x03(\tR\rinitiatorIqns\x12\x1c\n" +
 	"\tconnected\x18\n" +
-	" \x01(\bR\tconnected\"\x1a\n" +
+	" \x01(\bR\tconnected\x12!\n" +
+	"\fchap_enabled\x18\v \x01(\bR\vchapEnabled\x120\n" +
+	"\x14reverse_chap_enabled\x18\f \x01(\bR\x12reverseChapEnabled\"E\n" +
+	"\x0fChapCredentials\x12\x1a\n" +
+	"\busername\x18\x01 \x01(\tR\busername\x12\x16\n" +
+	"\x06secret\x18\x02 \x01(\tR\x06secret\"\x1a\n" +
 	"\x04Pool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"\x10\n" +
 	"\x0eGetInfoRequest\"z\n" +
@@ -1197,12 +1294,14 @@ const file_agent_v1_agent_proto_rawDesc = "" +
 	"\x13DeleteVolumeRequest\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\tR\x04pool\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"\x16\n" +
-	"\x14DeleteVolumeResponse\"\x82\x01\n" +
+	"\x14DeleteVolumeResponse\"\x8d\x02\n" +
 	"\x15AllowInitiatorRequest\x12\x12\n" +
 	"\x04pool\x18\x01 \x01(\tR\x04pool\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12#\n" +
 	"\rinitiator_iqn\x18\x03 \x01(\tR\finitiatorIqn\x12\x1c\n" +
-	"\texclusive\x18\x04 \x01(\bR\texclusive\"Q\n" +
+	"\texclusive\x18\x04 \x01(\bR\texclusive\x12<\n" +
+	"\x04chap\x18\x05 \x01(\v2(.csiwinsrviscsi.agent.v1.ChapCredentialsR\x04chap\x12K\n" +
+	"\freverse_chap\x18\x06 \x01(\v2(.csiwinsrviscsi.agent.v1.ChapCredentialsR\vreverseChap\"Q\n" +
 	"\x16AllowInitiatorResponse\x127\n" +
 	"\x06volume\x18\x01 \x01(\v2\x1f.csiwinsrviscsi.agent.v1.VolumeR\x06volume\"c\n" +
 	"\x14DenyInitiatorRequest\x12\x12\n" +
@@ -1253,62 +1352,65 @@ func file_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_agent_v1_agent_proto_goTypes = []any{
 	(VhdType)(0),                   // 0: csiwinsrviscsi.agent.v1.VhdType
 	(*Volume)(nil),                 // 1: csiwinsrviscsi.agent.v1.Volume
-	(*Pool)(nil),                   // 2: csiwinsrviscsi.agent.v1.Pool
-	(*GetInfoRequest)(nil),         // 3: csiwinsrviscsi.agent.v1.GetInfoRequest
-	(*GetInfoResponse)(nil),        // 4: csiwinsrviscsi.agent.v1.GetInfoResponse
-	(*CreateVolumeRequest)(nil),    // 5: csiwinsrviscsi.agent.v1.CreateVolumeRequest
-	(*CreateVolumeResponse)(nil),   // 6: csiwinsrviscsi.agent.v1.CreateVolumeResponse
-	(*GetVolumeRequest)(nil),       // 7: csiwinsrviscsi.agent.v1.GetVolumeRequest
-	(*GetVolumeResponse)(nil),      // 8: csiwinsrviscsi.agent.v1.GetVolumeResponse
-	(*DeleteVolumeRequest)(nil),    // 9: csiwinsrviscsi.agent.v1.DeleteVolumeRequest
-	(*DeleteVolumeResponse)(nil),   // 10: csiwinsrviscsi.agent.v1.DeleteVolumeResponse
-	(*AllowInitiatorRequest)(nil),  // 11: csiwinsrviscsi.agent.v1.AllowInitiatorRequest
-	(*AllowInitiatorResponse)(nil), // 12: csiwinsrviscsi.agent.v1.AllowInitiatorResponse
-	(*DenyInitiatorRequest)(nil),   // 13: csiwinsrviscsi.agent.v1.DenyInitiatorRequest
-	(*DenyInitiatorResponse)(nil),  // 14: csiwinsrviscsi.agent.v1.DenyInitiatorResponse
-	(*ExpandVolumeRequest)(nil),    // 15: csiwinsrviscsi.agent.v1.ExpandVolumeRequest
-	(*ExpandVolumeResponse)(nil),   // 16: csiwinsrviscsi.agent.v1.ExpandVolumeResponse
-	(*ListVolumesRequest)(nil),     // 17: csiwinsrviscsi.agent.v1.ListVolumesRequest
-	(*ListVolumesResponse)(nil),    // 18: csiwinsrviscsi.agent.v1.ListVolumesResponse
-	(*GetCapacityRequest)(nil),     // 19: csiwinsrviscsi.agent.v1.GetCapacityRequest
-	(*GetCapacityResponse)(nil),    // 20: csiwinsrviscsi.agent.v1.GetCapacityResponse
+	(*ChapCredentials)(nil),        // 2: csiwinsrviscsi.agent.v1.ChapCredentials
+	(*Pool)(nil),                   // 3: csiwinsrviscsi.agent.v1.Pool
+	(*GetInfoRequest)(nil),         // 4: csiwinsrviscsi.agent.v1.GetInfoRequest
+	(*GetInfoResponse)(nil),        // 5: csiwinsrviscsi.agent.v1.GetInfoResponse
+	(*CreateVolumeRequest)(nil),    // 6: csiwinsrviscsi.agent.v1.CreateVolumeRequest
+	(*CreateVolumeResponse)(nil),   // 7: csiwinsrviscsi.agent.v1.CreateVolumeResponse
+	(*GetVolumeRequest)(nil),       // 8: csiwinsrviscsi.agent.v1.GetVolumeRequest
+	(*GetVolumeResponse)(nil),      // 9: csiwinsrviscsi.agent.v1.GetVolumeResponse
+	(*DeleteVolumeRequest)(nil),    // 10: csiwinsrviscsi.agent.v1.DeleteVolumeRequest
+	(*DeleteVolumeResponse)(nil),   // 11: csiwinsrviscsi.agent.v1.DeleteVolumeResponse
+	(*AllowInitiatorRequest)(nil),  // 12: csiwinsrviscsi.agent.v1.AllowInitiatorRequest
+	(*AllowInitiatorResponse)(nil), // 13: csiwinsrviscsi.agent.v1.AllowInitiatorResponse
+	(*DenyInitiatorRequest)(nil),   // 14: csiwinsrviscsi.agent.v1.DenyInitiatorRequest
+	(*DenyInitiatorResponse)(nil),  // 15: csiwinsrviscsi.agent.v1.DenyInitiatorResponse
+	(*ExpandVolumeRequest)(nil),    // 16: csiwinsrviscsi.agent.v1.ExpandVolumeRequest
+	(*ExpandVolumeResponse)(nil),   // 17: csiwinsrviscsi.agent.v1.ExpandVolumeResponse
+	(*ListVolumesRequest)(nil),     // 18: csiwinsrviscsi.agent.v1.ListVolumesRequest
+	(*ListVolumesResponse)(nil),    // 19: csiwinsrviscsi.agent.v1.ListVolumesResponse
+	(*GetCapacityRequest)(nil),     // 20: csiwinsrviscsi.agent.v1.GetCapacityRequest
+	(*GetCapacityResponse)(nil),    // 21: csiwinsrviscsi.agent.v1.GetCapacityResponse
 }
 var file_agent_v1_agent_proto_depIdxs = []int32{
 	0,  // 0: csiwinsrviscsi.agent.v1.Volume.vhd_type:type_name -> csiwinsrviscsi.agent.v1.VhdType
-	2,  // 1: csiwinsrviscsi.agent.v1.GetInfoResponse.pools:type_name -> csiwinsrviscsi.agent.v1.Pool
+	3,  // 1: csiwinsrviscsi.agent.v1.GetInfoResponse.pools:type_name -> csiwinsrviscsi.agent.v1.Pool
 	0,  // 2: csiwinsrviscsi.agent.v1.CreateVolumeRequest.vhd_type:type_name -> csiwinsrviscsi.agent.v1.VhdType
 	1,  // 3: csiwinsrviscsi.agent.v1.CreateVolumeResponse.volume:type_name -> csiwinsrviscsi.agent.v1.Volume
 	1,  // 4: csiwinsrviscsi.agent.v1.GetVolumeResponse.volume:type_name -> csiwinsrviscsi.agent.v1.Volume
-	1,  // 5: csiwinsrviscsi.agent.v1.AllowInitiatorResponse.volume:type_name -> csiwinsrviscsi.agent.v1.Volume
-	1,  // 6: csiwinsrviscsi.agent.v1.ExpandVolumeResponse.volume:type_name -> csiwinsrviscsi.agent.v1.Volume
-	1,  // 7: csiwinsrviscsi.agent.v1.ListVolumesResponse.volumes:type_name -> csiwinsrviscsi.agent.v1.Volume
-	3,  // 8: csiwinsrviscsi.agent.v1.AgentService.GetInfo:input_type -> csiwinsrviscsi.agent.v1.GetInfoRequest
-	5,  // 9: csiwinsrviscsi.agent.v1.AgentService.CreateVolume:input_type -> csiwinsrviscsi.agent.v1.CreateVolumeRequest
-	7,  // 10: csiwinsrviscsi.agent.v1.AgentService.GetVolume:input_type -> csiwinsrviscsi.agent.v1.GetVolumeRequest
-	9,  // 11: csiwinsrviscsi.agent.v1.AgentService.DeleteVolume:input_type -> csiwinsrviscsi.agent.v1.DeleteVolumeRequest
-	11, // 12: csiwinsrviscsi.agent.v1.AgentService.AllowInitiator:input_type -> csiwinsrviscsi.agent.v1.AllowInitiatorRequest
-	13, // 13: csiwinsrviscsi.agent.v1.AgentService.DenyInitiator:input_type -> csiwinsrviscsi.agent.v1.DenyInitiatorRequest
-	15, // 14: csiwinsrviscsi.agent.v1.AgentService.ExpandVolume:input_type -> csiwinsrviscsi.agent.v1.ExpandVolumeRequest
-	17, // 15: csiwinsrviscsi.agent.v1.AgentService.ListVolumes:input_type -> csiwinsrviscsi.agent.v1.ListVolumesRequest
-	19, // 16: csiwinsrviscsi.agent.v1.AgentService.GetCapacity:input_type -> csiwinsrviscsi.agent.v1.GetCapacityRequest
-	4,  // 17: csiwinsrviscsi.agent.v1.AgentService.GetInfo:output_type -> csiwinsrviscsi.agent.v1.GetInfoResponse
-	6,  // 18: csiwinsrviscsi.agent.v1.AgentService.CreateVolume:output_type -> csiwinsrviscsi.agent.v1.CreateVolumeResponse
-	8,  // 19: csiwinsrviscsi.agent.v1.AgentService.GetVolume:output_type -> csiwinsrviscsi.agent.v1.GetVolumeResponse
-	10, // 20: csiwinsrviscsi.agent.v1.AgentService.DeleteVolume:output_type -> csiwinsrviscsi.agent.v1.DeleteVolumeResponse
-	12, // 21: csiwinsrviscsi.agent.v1.AgentService.AllowInitiator:output_type -> csiwinsrviscsi.agent.v1.AllowInitiatorResponse
-	14, // 22: csiwinsrviscsi.agent.v1.AgentService.DenyInitiator:output_type -> csiwinsrviscsi.agent.v1.DenyInitiatorResponse
-	16, // 23: csiwinsrviscsi.agent.v1.AgentService.ExpandVolume:output_type -> csiwinsrviscsi.agent.v1.ExpandVolumeResponse
-	18, // 24: csiwinsrviscsi.agent.v1.AgentService.ListVolumes:output_type -> csiwinsrviscsi.agent.v1.ListVolumesResponse
-	20, // 25: csiwinsrviscsi.agent.v1.AgentService.GetCapacity:output_type -> csiwinsrviscsi.agent.v1.GetCapacityResponse
-	17, // [17:26] is the sub-list for method output_type
-	8,  // [8:17] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	2,  // 5: csiwinsrviscsi.agent.v1.AllowInitiatorRequest.chap:type_name -> csiwinsrviscsi.agent.v1.ChapCredentials
+	2,  // 6: csiwinsrviscsi.agent.v1.AllowInitiatorRequest.reverse_chap:type_name -> csiwinsrviscsi.agent.v1.ChapCredentials
+	1,  // 7: csiwinsrviscsi.agent.v1.AllowInitiatorResponse.volume:type_name -> csiwinsrviscsi.agent.v1.Volume
+	1,  // 8: csiwinsrviscsi.agent.v1.ExpandVolumeResponse.volume:type_name -> csiwinsrviscsi.agent.v1.Volume
+	1,  // 9: csiwinsrviscsi.agent.v1.ListVolumesResponse.volumes:type_name -> csiwinsrviscsi.agent.v1.Volume
+	4,  // 10: csiwinsrviscsi.agent.v1.AgentService.GetInfo:input_type -> csiwinsrviscsi.agent.v1.GetInfoRequest
+	6,  // 11: csiwinsrviscsi.agent.v1.AgentService.CreateVolume:input_type -> csiwinsrviscsi.agent.v1.CreateVolumeRequest
+	8,  // 12: csiwinsrviscsi.agent.v1.AgentService.GetVolume:input_type -> csiwinsrviscsi.agent.v1.GetVolumeRequest
+	10, // 13: csiwinsrviscsi.agent.v1.AgentService.DeleteVolume:input_type -> csiwinsrviscsi.agent.v1.DeleteVolumeRequest
+	12, // 14: csiwinsrviscsi.agent.v1.AgentService.AllowInitiator:input_type -> csiwinsrviscsi.agent.v1.AllowInitiatorRequest
+	14, // 15: csiwinsrviscsi.agent.v1.AgentService.DenyInitiator:input_type -> csiwinsrviscsi.agent.v1.DenyInitiatorRequest
+	16, // 16: csiwinsrviscsi.agent.v1.AgentService.ExpandVolume:input_type -> csiwinsrviscsi.agent.v1.ExpandVolumeRequest
+	18, // 17: csiwinsrviscsi.agent.v1.AgentService.ListVolumes:input_type -> csiwinsrviscsi.agent.v1.ListVolumesRequest
+	20, // 18: csiwinsrviscsi.agent.v1.AgentService.GetCapacity:input_type -> csiwinsrviscsi.agent.v1.GetCapacityRequest
+	5,  // 19: csiwinsrviscsi.agent.v1.AgentService.GetInfo:output_type -> csiwinsrviscsi.agent.v1.GetInfoResponse
+	7,  // 20: csiwinsrviscsi.agent.v1.AgentService.CreateVolume:output_type -> csiwinsrviscsi.agent.v1.CreateVolumeResponse
+	9,  // 21: csiwinsrviscsi.agent.v1.AgentService.GetVolume:output_type -> csiwinsrviscsi.agent.v1.GetVolumeResponse
+	11, // 22: csiwinsrviscsi.agent.v1.AgentService.DeleteVolume:output_type -> csiwinsrviscsi.agent.v1.DeleteVolumeResponse
+	13, // 23: csiwinsrviscsi.agent.v1.AgentService.AllowInitiator:output_type -> csiwinsrviscsi.agent.v1.AllowInitiatorResponse
+	15, // 24: csiwinsrviscsi.agent.v1.AgentService.DenyInitiator:output_type -> csiwinsrviscsi.agent.v1.DenyInitiatorResponse
+	17, // 25: csiwinsrviscsi.agent.v1.AgentService.ExpandVolume:output_type -> csiwinsrviscsi.agent.v1.ExpandVolumeResponse
+	19, // 26: csiwinsrviscsi.agent.v1.AgentService.ListVolumes:output_type -> csiwinsrviscsi.agent.v1.ListVolumesResponse
+	21, // 27: csiwinsrviscsi.agent.v1.AgentService.GetCapacity:output_type -> csiwinsrviscsi.agent.v1.GetCapacityResponse
+	19, // [19:28] is the sub-list for method output_type
+	10, // [10:19] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_agent_v1_agent_proto_init() }
@@ -1322,7 +1424,7 @@ func file_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agent_v1_agent_proto_rawDesc), len(file_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   20,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

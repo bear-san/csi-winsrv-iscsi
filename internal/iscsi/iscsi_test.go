@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/iscsi"
 )
 
@@ -45,25 +46,74 @@ func (r *recordingRunner) Run(_ context.Context, args ...string) error {
 func TestClient_Login(t *testing.T) {
 	t.Parallel()
 
-	r := &recordingRunner{fail: map[string]error{
-		"new":     &iscsi.ExitError{Code: iscsi.ExitSessionExists},
-		"--login": &iscsi.ExitError{Code: iscsi.ExitSessionExists},
-	}}
-
-	err := iscsi.New(r).Login(t.Context(), target, portal)
-	if err != nil {
-		t.Fatalf("Login() error = %v, want existing records and sessions to count as success", err)
-	}
-
 	node := "--mode node --targetname " + target + " --portal " + portal
-	want := []string{
-		node + " --op new",
-		node + " --op update --name node.startup --value manual",
-		node + " --login",
+	update := node + " --op update --name "
+
+	tests := map[string]struct {
+		auth chap.Auth
+		want []string
+	}{
+		"without CHAP": {
+			auth: chap.Auth{},
+			want: []string{
+				update + "node.session.auth.authmethod --value None",
+				update + "node.session.auth.username --value ",
+				update + "node.session.auth.password --value ",
+				update + "node.session.auth.username_in --value ",
+				update + "node.session.auth.password_in --value ",
+			},
+		},
+		"mutual CHAP": {
+			auth: chap.Auth{
+				Initiator: chap.Credential{Username: "node", Secret: "secret-aaaaaa"},
+				Target:    chap.Credential{Username: "target", Secret: "secret-bbbbbb"},
+			},
+			want: []string{
+				update + "node.session.auth.authmethod --value CHAP",
+				update + "node.session.auth.username --value node",
+				update + "node.session.auth.password --value secret-aaaaaa",
+				update + "node.session.auth.username_in --value target",
+				update + "node.session.auth.password_in --value secret-bbbbbb",
+			},
+		},
 	}
 
-	if diff := cmp.Diff(want, r.calls); diff != "" {
-		t.Errorf("iscsiadm calls mismatch (-want +got):\n%s", diff)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r := &recordingRunner{fail: map[string]error{
+				"new":     &iscsi.ExitError{Code: iscsi.ExitSessionExists},
+				"--login": &iscsi.ExitError{Code: iscsi.ExitSessionExists},
+			}}
+
+			err := iscsi.New(r).Login(t.Context(), target, portal, tt.auth)
+			if err != nil {
+				t.Fatalf("Login() error = %v, want existing records and sessions to count as success", err)
+			}
+
+			want := append([]string{node + " --op new", update + "node.startup --value manual"}, tt.want...)
+			want = append(want, node+" --login")
+
+			if diff := cmp.Diff(want, r.calls); diff != "" {
+				t.Errorf("iscsiadm calls mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// A failed update must not put the secret into the error, which ends up in logs and events.
+func TestClient_Login_ErrorHidesSecret(t *testing.T) {
+	t.Parallel()
+
+	const secret = "secret-aaaaaa"
+
+	r := &recordingRunner{fail: map[string]error{secret: &iscsi.ExitError{Code: 8, Output: "failed"}}}
+	auth := chap.Auth{Initiator: chap.Credential{Username: "node", Secret: secret}}
+
+	err := iscsi.New(r).Login(t.Context(), target, portal, auth)
+	if err == nil || strings.Contains(err.Error(), secret) {
+		t.Errorf("Login() error = %v, want a failure without the secret", err)
 	}
 }
 
@@ -77,7 +127,7 @@ func TestClient_Login_Errors(t *testing.T) {
 			failure := &iscsi.ExitError{Code: 8, Output: "timeout"}
 			r := &recordingRunner{fail: map[string]error{arg: failure}}
 
-			err := iscsi.New(r).Login(t.Context(), target, portal)
+			err := iscsi.New(r).Login(t.Context(), target, portal, chap.Auth{})
 			if !errors.Is(err, failure) {
 				t.Errorf("Login() error = %v, want the iscsiadm failure", err)
 			}

@@ -126,7 +126,7 @@ New-NetFirewallRule -DisplayName 'csi-winsrv-iscsi agent' -Direction Inbound -Pr
 New-NetFirewallRule -DisplayName 'iSCSI target (csi-winsrv-iscsi)' -Direction Inbound -Protocol TCP -LocalPort 3260 -RemoteAddress <node address range> -Action Allow
 ```
 
-v1 does not use CHAP and relies on IQN-based access control alone. iSCSI traffic is therefore expected to stay on a dedicated storage network (design document §8).
+By default, access control relies on IQNs alone. A StorageClass can additionally require CHAP ([setup-kubernetes.md](setup-kubernetes.md#chap)); the agent configures it on each target, so nothing is set up on the Windows Server. CHAP does not encrypt iSCSI traffic, which is therefore expected to stay on a dedicated storage network either way (design document §8).
 
 ## Operations
 

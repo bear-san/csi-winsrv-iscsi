@@ -47,7 +47,7 @@ type AgentServiceClient interface {
 	GetVolume(ctx context.Context, in *GetVolumeRequest, opts ...grpc.CallOption) (*GetVolumeResponse, error)
 	// DeleteVolume removes the target, the virtual disk, and its VHDX file. Succeeds if absent.
 	DeleteVolume(ctx context.Context, in *DeleteVolumeRequest, opts ...grpc.CallOption) (*DeleteVolumeResponse, error)
-	// AllowInitiator adds an initiator IQN to the target's access list.
+	// AllowInitiator configures CHAP and adds an initiator IQN to the target's access list.
 	AllowInitiator(ctx context.Context, in *AllowInitiatorRequest, opts ...grpc.CallOption) (*AllowInitiatorResponse, error)
 	// DenyInitiator removes an initiator IQN from the target's access list. Succeeds if absent.
 	DenyInitiator(ctx context.Context, in *DenyInitiatorRequest, opts ...grpc.CallOption) (*DenyInitiatorResponse, error)
@@ -174,7 +174,7 @@ type AgentServiceServer interface {
 	GetVolume(context.Context, *GetVolumeRequest) (*GetVolumeResponse, error)
 	// DeleteVolume removes the target, the virtual disk, and its VHDX file. Succeeds if absent.
 	DeleteVolume(context.Context, *DeleteVolumeRequest) (*DeleteVolumeResponse, error)
-	// AllowInitiator adds an initiator IQN to the target's access list.
+	// AllowInitiator configures CHAP and adds an initiator IQN to the target's access list.
 	AllowInitiator(context.Context, *AllowInitiatorRequest) (*AllowInitiatorResponse, error)
 	// DenyInitiator removes an initiator IQN from the target's access list. Succeeds if absent.
 	DenyInitiator(context.Context, *DenyInitiatorRequest) (*DenyInitiatorResponse, error)

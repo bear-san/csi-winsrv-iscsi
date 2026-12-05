@@ -17,7 +17,7 @@ service AgentService {
   rpc GetVolume(GetVolumeRequest) returns (GetVolumeResponse);
   // DeleteVolume removes the target, the virtual disk, and its VHDX file. Succeeds if absent.
   rpc DeleteVolume(DeleteVolumeRequest) returns (DeleteVolumeResponse);
-  // AllowInitiator adds an initiator IQN to the target's access list.
+  // AllowInitiator configures CHAP and adds an initiator IQN to the target's access list.
   rpc AllowInitiator(AllowInitiatorRequest) returns (AllowInitiatorResponse);
   // DenyInitiator removes an initiator IQN from the target's access list. Succeeds if absent.
   rpc DenyInitiator(DenyInitiatorRequest) returns (DenyInitiatorResponse);
@@ -51,6 +51,18 @@ message Volume {
   repeated string initiator_iqns = 9;
   // connected reports whether any initiator currently has a session to the target.
   bool connected = 10;
+  // chap_enabled reports whether the target requires initiators to authenticate with CHAP.
+  bool chap_enabled = 11;
+  // reverse_chap_enabled reports whether the target authenticates itself to initiators (mutual CHAP).
+  bool reverse_chap_enabled = 12;
+}
+
+// ChapCredentials is a CHAP user name and secret.
+//
+// Messages that carry it must not be logged.
+message ChapCredentials {
+  string username = 1;
+  string secret = 2;
 }
 
 // Pool is a directory on the Windows Server that holds VHDX files.
@@ -111,6 +123,11 @@ message AllowInitiatorRequest {
   string initiator_iqn = 3;
   // exclusive makes the call fail with FAILED_PRECONDITION if another initiator is already allowed.
   bool exclusive = 4;
+  // chap makes the target require CHAP with these credentials. When unset, CHAP is disabled.
+  // An agent that predates this field ignores it; callers detect that through Volume.chap_enabled.
+  ChapCredentials chap = 5;
+  // reverse_chap makes the target authenticate itself with these credentials. It requires chap.
+  ChapCredentials reverse_chap = 6;
 }
 
 // AllowInitiatorResponse is the response of AllowInitiator.

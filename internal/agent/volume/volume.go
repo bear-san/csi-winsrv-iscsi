@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 )
 
 var (
@@ -57,6 +58,9 @@ type Volume struct {
 	LUN           uint32
 	InitiatorIQNs []string
 	Connected     bool
+	// ChapEnabled and ReverseChapEnabled report the target's CHAP settings.
+	ChapEnabled        bool
+	ReverseChapEnabled bool
 }
 
 // CreateRequest is the input of [Manager.Create].
@@ -197,43 +201,83 @@ func (m *Manager) Delete(ctx context.Context, poolName, name string) error {
 	return nil
 }
 
-// AllowInitiator adds iqn to the volume's access list.
-//
-// With exclusive, it fails with ErrFailedPrecondition if any other initiator is already allowed.
-func (m *Manager) AllowInitiator(ctx context.Context, poolName, name, iqn string, exclusive bool) (*Volume, error) {
-	pool, err := m.resolveWithIQN(poolName, name, iqn)
+// AllowRequest is the input of [Manager.AllowInitiator].
+type AllowRequest struct {
+	// Pool defaults to the first configured pool when empty.
+	Pool string
+	Name string
+	IQN  string
+	// Exclusive makes the call fail with ErrFailedPrecondition if any other initiator is already allowed.
+	Exclusive bool
+	// Auth is the CHAP configuration the target must have. The zero value disables CHAP.
+	Auth chap.Auth
+}
+
+// AllowInitiator configures CHAP and adds the IQN to the volume's access list.
+func (m *Manager) AllowInitiator(ctx context.Context, req AllowRequest) (*Volume, error) {
+	pool, err := m.resolveWithIQN(req.Pool, req.Name, req.IQN)
 	if err != nil {
 		return nil, err
 	}
 
-	v, t, err := m.load(ctx, pool, name)
+	err = req.Auth.Validate()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
+	}
+
+	v, t, err := m.load(ctx, pool, req.Name)
 	if err != nil {
 		return nil, err
 	}
 
-	if slices.ContainsFunc(v.InitiatorIQNs, func(s string) bool { return strings.EqualFold(s, iqn) }) {
-		return v, nil
-	}
+	allowed := slices.ContainsFunc(v.InitiatorIQNs, func(s string) bool { return strings.EqualFold(s, req.IQN) })
 
-	if exclusive && len(t.InitiatorIDs) > 0 {
+	if !allowed && req.Exclusive && len(t.InitiatorIDs) > 0 {
 		return nil, fmt.Errorf("%w: volume %s is already allowed for %s",
-			ErrFailedPrecondition, name, joinInitiatorIDs(t.InitiatorIDs))
+			ErrFailedPrecondition, req.Name, joinInitiatorIDs(t.InitiatorIDs))
+	}
+
+	// CHAP is set before the IQN is allowed so that the initiator never gets in without authenticating.
+	err = m.ensureChap(ctx, t, req.Auth)
+	if err != nil {
+		return nil, err
+	}
+
+	v.ChapEnabled = req.Auth.Enabled()
+	v.ReverseChapEnabled = req.Auth.Mutual()
+
+	if allowed {
+		return v, nil
 	}
 
 	ids := append(slices.Clone(t.InitiatorIDs), targetserver.InitiatorID{
 		Method: targetserver.InitiatorMethodIQN,
-		Value:  iqn,
+		Value:  req.IQN,
 	})
 
-	// The whole list is written because Set-IscsiServerTarget is assumed to replace it (design doc V1).
-	err = m.client.SetTargetInitiators(ctx, name, ids)
+	// The whole list is written because Set-IscsiServerTarget replaces it (design doc V1).
+	err = m.client.SetTargetInitiators(ctx, req.Name, ids)
 	if err != nil {
-		return nil, mapNotFound(fmt.Errorf("set initiators of %s: %w", name, err))
+		return nil, mapNotFound(fmt.Errorf("set initiators of %s: %w", req.Name, err))
 	}
 
-	v.InitiatorIQNs = append(v.InitiatorIQNs, iqn)
+	v.InitiatorIQNs = append(v.InitiatorIQNs, req.IQN)
 
 	return v, nil
+}
+
+// ensureChap always writes enabled CHAP because the secrets on the target cannot be read back to compare.
+func (m *Manager) ensureChap(ctx context.Context, t *targetserver.Target, auth chap.Auth) error {
+	if !auth.Enabled() && !t.ChapEnabled && !t.ReverseChapEnabled {
+		return nil
+	}
+
+	err := m.client.SetTargetChap(ctx, t.Name, auth)
+	if err != nil {
+		return mapNotFound(fmt.Errorf("set CHAP of %s: %w", t.Name, err))
+	}
+
+	return nil
 }
 
 // DenyInitiator removes iqn from the volume's access list. It succeeds if the volume or the entry does not exist.
@@ -531,6 +575,9 @@ func (m *Manager) load(ctx context.Context, pool Pool, name string) (*Volume, *t
 		LUN:           LUN,
 		InitiatorIQNs: initiatorIQNs(t.InitiatorIDs),
 		Connected:     t.Connected,
+
+		ChapEnabled:        t.ChapEnabled,
+		ReverseChapEnabled: t.ReverseChapEnabled,
 	}
 
 	return v, t, nil

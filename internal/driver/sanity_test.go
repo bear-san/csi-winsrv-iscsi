@@ -19,6 +19,7 @@ import (
 	targetfake "github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver/fake"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/volume"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agentclient"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/driver"
 	initiatorfake "github.com/bear-san/csi-winsrv-iscsi/internal/iscsi/fake"
 	mounterfake "github.com/bear-san/csi-winsrv-iscsi/internal/mounter/fake"
@@ -113,6 +114,23 @@ func startDriver(t *testing.T, agent agentv1.AgentServiceClient, devDir string) 
 	return lis.Addr().String()
 }
 
+func writeSanitySecrets(t *testing.T, dir string) string {
+	t.Helper()
+
+	creds := "  " + chap.KeyUsername + ": node\n" +
+		"  " + chap.KeyPassword + ": secret-aaaaaa\n" +
+		"  " + chap.KeyUsernameIn + ": target\n" +
+		"  " + chap.KeyPasswordIn + ": secret-bbbbbb\n"
+	path := filepath.Join(dir, "secrets.yaml")
+
+	err := os.WriteFile(path, []byte("ControllerPublishVolumeSecret:\n"+creds+"NodeStageVolumeSecret:\n"+creds), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return path
+}
+
 //nolint:paralleltest // Ginkgo runs one suite per process and must not share it with parallel tests.
 func TestSanity(t *testing.T) {
 	addr := startDriver(t, startAgent(t), t.TempDir())
@@ -124,6 +142,8 @@ func TestSanity(t *testing.T) {
 	cfg.StagingPath = filepath.Join(dir, "staging")
 	cfg.TestVolumeParameters = map[string]string{driver.ParamBackend: sanityBackend}
 	cfg.IdempotentCount = 3
+	// Mutual CHAP covers the most code; plain logins are covered by the unit tests.
+	cfg.SecretsFile = writeSanitySecrets(t, dir)
 
 	sanity.Test(t, cfg)
 }

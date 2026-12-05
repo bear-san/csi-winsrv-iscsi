@@ -9,6 +9,7 @@ import (
 
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver/fake"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 )
 
 const (
@@ -224,6 +225,50 @@ func TestClient_GetTarget(t *testing.T) {
 
 	if !got.Connected {
 		t.Error("Connected = false after SetConnected(true)")
+	}
+}
+
+func TestClient_SetTargetChap(t *testing.T) {
+	t.Parallel()
+
+	c := fake.New()
+	auth := chap.Auth{
+		Initiator: chap.Credential{Username: "node", Secret: "secret-aaaaaa"},
+		Target:    chap.Credential{Username: "target", Secret: "secret-bbbbbb"},
+	}
+
+	if err := c.SetTargetChap(t.Context(), targetName, auth); !errors.Is(err, targetserver.ErrNotFound) {
+		t.Fatalf("SetTargetChap() error = %v, want ErrNotFound", err)
+	}
+
+	newTarget(t, c)
+
+	for _, want := range []chap.Auth{auth, {}} {
+		if err := c.SetTargetChap(t.Context(), targetName, want); err != nil {
+			t.Fatalf("SetTargetChap() error = %v", err)
+		}
+
+		got, err := c.GetTarget(t.Context(), targetName)
+		if err != nil {
+			t.Fatalf("GetTarget() error = %v", err)
+		}
+
+		if got.ChapEnabled != want.Enabled() || got.ReverseChapEnabled != want.Mutual() {
+			t.Errorf("GetTarget() CHAP = %v/%v, want %v/%v",
+				got.ChapEnabled, got.ReverseChapEnabled, want.Enabled(), want.Mutual())
+		}
+
+		if diff := cmp.Diff(want, c.Chap(targetName)); diff != "" {
+			t.Errorf("Chap() mismatch (-want +got):\n%s", diff)
+		}
+	}
+
+	if err := c.RemoveTarget(t.Context(), targetName); err != nil {
+		t.Fatalf("RemoveTarget() error = %v", err)
+	}
+
+	if diff := cmp.Diff(chap.Auth{}, c.Chap(targetName)); diff != "" {
+		t.Errorf("Chap() after RemoveTarget() mismatch (-want +got):\n%s", diff)
 	}
 }
 

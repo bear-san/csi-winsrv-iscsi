@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/iscsi"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/keylock"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/mounter"
@@ -30,7 +31,8 @@ const (
 
 // Initiator logs in to and out of iSCSI targets.
 type Initiator interface {
-	Login(ctx context.Context, target, portal string) error
+	// Login logs in with CHAP as auth says; the zero Auth logs in without it.
+	Login(ctx context.Context, target, portal string, auth chap.Auth) error
 	Logout(ctx context.Context, target, portal string) error
 	Rescan(ctx context.Context, target, portal string) error
 }
@@ -124,6 +126,13 @@ func (n *Node) NodeStageVolume(
 		return nil, err
 	}
 
+	// The credentials stay out of the stage information: logout and rescan do not need them, and kubelet
+	// passes them again when it stages the volume after a reboot.
+	auth, err := chap.FromSecrets(req.GetSecrets())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "secrets: %v", err)
+	}
+
 	release, ok := n.locks.TryLock(req.GetVolumeId())
 	if !ok {
 		return nil, abortedError(req.GetVolumeId())
@@ -136,7 +145,7 @@ func (n *Node) NodeStageVolume(
 		return nil, status.Errorf(codes.Internal, "save stage information: %v", err)
 	}
 
-	device, err := n.attach(ctx, info)
+	device, err := n.attach(ctx, info, auth)
 	if err != nil {
 		return nil, err
 	}
@@ -157,11 +166,11 @@ func (n *Node) NodeStageVolume(
 // attach logs in through the first portal that works and returns the resolved device of the LUN.
 // Portals are tried one at a time because logging in through several would create one disk per session
 // without multipath.
-func (n *Node) attach(ctx context.Context, info stage.Info) (string, error) {
+func (n *Node) attach(ctx context.Context, info stage.Info, auth chap.Auth) (string, error) {
 	var errs []error
 
 	for _, portal := range info.Portals {
-		err := n.initiator.Login(ctx, info.TargetIQN, portal)
+		err := n.initiator.Login(ctx, info.TargetIQN, portal, auth)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("portal %s: %w", portal, err))
 

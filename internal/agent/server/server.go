@@ -14,6 +14,7 @@ import (
 	agentv1 "github.com/bear-san/csi-winsrv-iscsi/api/agent/v1"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/volume"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/keylock"
 )
 
@@ -166,7 +167,16 @@ func (s *Server) AllowInitiator(
 	req *agentv1.AllowInitiatorRequest,
 ) (*agentv1.AllowInitiatorResponse, error) {
 	v, err := runDetached(ctx, s, req.GetName(), func(opCtx context.Context) (*volume.Volume, error) {
-		return s.manager.AllowInitiator(opCtx, req.GetPool(), req.GetName(), req.GetInitiatorIqn(), req.GetExclusive())
+		return s.manager.AllowInitiator(opCtx, volume.AllowRequest{
+			Pool:      req.GetPool(),
+			Name:      req.GetName(),
+			IQN:       req.GetInitiatorIqn(),
+			Exclusive: req.GetExclusive(),
+			Auth: chap.Auth{
+				Initiator: fromProtoCredentials(req.GetChap()),
+				Target:    fromProtoCredentials(req.GetReverseChap()),
+			},
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -356,7 +366,14 @@ func toProtoVolume(v *volume.Volume) *agentv1.Volume {
 		Lun:           v.LUN,
 		InitiatorIqns: v.InitiatorIQNs,
 		Connected:     v.Connected,
+
+		ChapEnabled:        v.ChapEnabled,
+		ReverseChapEnabled: v.ReverseChapEnabled,
 	}
+}
+
+func fromProtoCredentials(c *agentv1.ChapCredentials) chap.Credential {
+	return chap.Credential{Username: c.GetUsername(), Secret: c.GetSecret()}
 }
 
 func toVhdType(t targetserver.DiskType) agentv1.VhdType {

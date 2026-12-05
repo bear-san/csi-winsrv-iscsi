@@ -43,6 +43,9 @@ function ConvertTo-CsiTarget($Target) {
                 [pscustomobject]@{ path = [string]$_.Path; lun = [int]$_.Lun }
             })
         connected    = ([string]$Target.Status -eq 'Connected')
+        # V17: assumes these properties report the switches set by Set-IscsiServerTarget.
+        chapEnabled        = [bool]$Target.EnableChap
+        reverseChapEnabled = [bool]$Target.EnableReverseChap
     }
 }
 

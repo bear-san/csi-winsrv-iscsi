@@ -33,7 +33,7 @@
 ### 2.2 非目標 (v1 では扱わない)
 
 - スナップショット、クローン（[§14](#14-マイルストーン) の M4 で検討）
-- CHAP 認証（M4 で検討。v1 は IQN ベースの ACL とネットワーク分離に依存）
+- CHAP 認証（M4 で対応。[§8.1](#81-chap-認証m4)）
 - マルチパス (MPIO / dm-multipath)
 - 複数ノードからの同時アタッチ (`ReadWriteMany` / `ReadOnlyMany`)
 - Windows ノード上の Pod からの利用（Node Plugin は Linux のみ）
@@ -192,6 +192,11 @@ parameters:
   pool: default                     # 任意: 既定は Agent 設定の先頭のプール
   vhdType: dynamic                  # 任意: dynamic (既定) | fixed
   csi.storage.k8s.io/fstype: ext4   # 任意: ext4 (既定) | xfs
+  # 任意 (M4): CHAP を使う場合に同じ Secret を両方に指定する（§8.1）
+  csi.storage.k8s.io/controller-publish-secret-name: winsrv-iscsi-chap
+  csi.storage.k8s.io/controller-publish-secret-namespace: csi-winsrv-iscsi
+  csi.storage.k8s.io/node-stage-secret-name: winsrv-iscsi-chap
+  csi.storage.k8s.io/node-stage-secret-namespace: csi-winsrv-iscsi
 allowVolumeExpansion: true
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
@@ -258,7 +263,7 @@ sequenceDiagram
 |---|---|
 | `CreateVolume` | パラメータ検証 → 容量を MiB 単位に切り上げ（未指定時 1 GiB。`limit_bytes` だけが 1 GiB 未満で指定されたときは、それ以下の MiB の倍数）→ `Agent.GetVolume` で既存を確認 → なければ `Agent.CreateVolume`。既存の容量が要求範囲内で、`csi_name` と `vhdType` も一致すれば既存を返し、そうでなければ `ALREADY_EXISTS`。切り上げ後の容量が `limit_bytes` を超えるなら `OUT_OF_RANGE` |
 | `DeleteVolume` | `Agent.DeleteVolume`。存在しなければ成功を返す（形式の違う `volume_id` も、このドライバが発行したものではないので成功）。アクティブなセッションが残っていれば `FAILED_PRECONDITION`。設定にない backend の `volume_id` は `FAILED_PRECONDITION`（設定ミスで backend を消したときに、成功扱いにしてボリュームを取り残さないため） |
-| `ControllerPublishVolume` | `node_id` を IQN として検証（IQN でなければこのドライバのノードではないので `NOT_FOUND`）→ `Agent.AllowInitiator`。別の IQN が許可済みなら `FAILED_PRECONDITION`（メッセージにその IQN を含める）。同じ IQN が許可済みなら成功（冪等） |
+| `ControllerPublishVolume` | `node_id` を IQN として検証（IQN でなければこのドライバのノードではないので `NOT_FOUND`）→ `secrets` から CHAP の資格情報を検証（[§8.1](#81-chap-認証m4)。不正なら `INVALID_ARGUMENT`）→ `Agent.AllowInitiator`（CHAP の資格情報も渡す）。別の IQN が許可済みなら `FAILED_PRECONDITION`（メッセージにその IQN を含める）。同じ IQN が許可済みなら成功（冪等）。応答の CHAP の有効状態が要求と違えば、CHAP を知らない古い Agent なので `FAILED_PRECONDITION` |
 | `ControllerUnpublishVolume` | `Agent.DenyInitiator`。ボリュームやイニシエータが存在しなければ成功を返す。`node_id` が空なら、CSI 仕様どおり許可済みのすべての IQN を外す |
 | `ControllerExpandVolume` | 容量を `CreateVolume` と同じ規則で切り上げ → `Agent.ExpandVolume`。現在の容量が要求以上なら何もせず現在の容量を返す（冪等）。raw ブロックでもノードでの再スキャンが要るため、常に `node_expansion_required = true` を返す |
 | `ValidateVolumeCapabilities` | アクセスモードと fstype の検証のみ |
@@ -277,7 +282,7 @@ sequenceDiagram
 | RPC | 処理 |
 |---|---|
 | `NodeGetInfo` | `/host/etc/iscsi/initiatorname.iscsi` から IQN を読み `node_id` として返す |
-| `NodeStageVolume` | ① ステージ情報を永続化 → ② ノードレコード作成 (`-o new`、`node.startup=manual`) → ③ ログイン → ④ `/dev/disk/by-path/ip-<portal>-iscsi-<iqn>-lun-<lun>` の出現待ち（既定 30 秒、超えたら `DEADLINE_EXCEEDED`）→ ⑤ ファイルシステムの場合は未フォーマットなら mkfs し、staging パスへマウント。raw ブロックの場合は④で終わる。②〜④はポータルを先頭から 1 つずつ試し、最初にログインできたものを使う（マルチパスなしで複数ポータルにログインすると、同じ LUN が別々のディスクとして見えるため）。どのポータルでもログインできなければ `UNAVAILABLE` |
+| `NodeStageVolume` | ⓪ `secrets` から CHAP の資格情報を検証（不正なら `INVALID_ARGUMENT`）→ ① ステージ情報を永続化 → ② ノードレコード作成 (`-o new`、`node.startup=manual`、CHAP の設定。[§8.1](#81-chap-認証m4)) → ③ ログイン → ④ `/dev/disk/by-path/ip-<portal>-iscsi-<iqn>-lun-<lun>` の出現待ち（既定 30 秒、超えたら `DEADLINE_EXCEEDED`）→ ⑤ ファイルシステムの場合は未フォーマットなら mkfs し、staging パスへマウント。raw ブロックの場合は④で終わる。②〜④はポータルを先頭から 1 つずつ試し、最初にログインできたものを使う（マルチパスなしで複数ポータルにログインすると、同じ LUN が別々のディスクとして見えるため）。どのポータルでもログインできなければ `UNAVAILABLE` |
 | `NodeUnstageVolume` | ① ステージ情報を読む → ② アンマウント → ③ ステージ情報にあるすべてのポータルからログアウト → ④ ノードレコード削除 (`-o delete`) → ⑤ ステージ情報を削除 |
 | `NodePublishVolume` | ファイルシステム: staging → target へ bind mount（`readonly` なら `ro`）。ブロック: target にファイルを作り、LUN のデバイスを bind mount。デバイスはステージ情報のポータルから by-path のリンクを探して特定する（ステージ情報の形式は変えない）。ステージされていなければ `FAILED_PRECONDITION` |
 | `NodeUnpublishVolume` | アンマウントして target パス（ディレクトリまたはファイル）を削除 |
@@ -327,6 +332,19 @@ message Volume {
   uint32 lun = 8;
   repeated string initiator_iqns = 9;   // 許可済みイニシエータ
   bool connected = 10;                  // いずれかのイニシエータがセッションを張っているか
+  bool chap_enabled = 11;               // M4。ターゲットが CHAP を要求するか
+  bool reverse_chap_enabled = 12;       // M4。ターゲットが相互 CHAP で自身を認証させるか
+}
+
+message ChapCredentials {               // M4
+  string username = 1;
+  string secret = 2;
+}
+
+message AllowInitiatorRequest {
+  // pool, name, initiator_iqn, exclusive（1〜4）は M1 から
+  ChapCredentials chap = 5;             // M4。省略時は CHAP を無効にする
+  ChapCredentials reverse_chap = 6;     // M4。相互 CHAP。chap と組で指定する
 }
 ```
 
@@ -383,7 +401,9 @@ message Volume {
 
 **AllowInitiator / DenyInitiator**
 
-`Set-IscsiServerTarget -InitiatorIds` はリスト全体を置き換える想定（要検証）のため、ボリュームロックの中で「現在値を取得 → 追加または除去 → 設定」を行う。
+`Set-IscsiServerTarget -InitiatorIds` はリスト全体を置き換える（V1）ため、ボリュームロックの中で「現在値を取得 → 追加または除去 → 設定」を行う。
+
+`AllowInitiator` は「現在値を取得 → exclusive の確認 → **CHAP の設定** → InitiatorIds の設定」の順に行う（M4）。CHAP を先にするのは、IQN を許可してから CHAP を有効にするまでの間に、認証なしでログインできる隙間を作らないため。シークレットは読み戻せないので、CHAP を使う要求では IQN が許可済みでも毎回 `Set-IscsiServerTarget -EnableChap -Chap`（相互 CHAP なら `-EnableReverseChap -ReverseChap` も）を実行する。CHAP を使わない要求では、有効になっていれば無効にし、無効なら何もしない。`DenyInitiator` は CHAP の設定を変えない。
 
 **ExpandVolume**
 
@@ -446,11 +466,34 @@ metrics:                         # M3。省略時はメトリクスを公開し�
 | Controller ⇔ Agent | **mTLS 必須**。Agent はクライアント証明書を専用 CA で検証し、SAN の許可リストと照合する。平文モードは提供しない |
 | Agent の権限範囲 | `LocalSystem` で動くため、API を必要最小限に絞る。操作対象は設定済みプール配下の `.vhdx` と、管理メタデータの付いたリソースのみ。名前は厳格な正規表現で検証 |
 | コマンドインジェクション | PowerShell スクリプトは固定、パラメータは JSON でデータとして渡す（[§7.2](#72-iscsi-target-server-の操作方法)） |
-| ボリュームへのアクセス制御 | ターゲットごとの InitiatorIds（IQN）。`ControllerPublish` されたノードの IQN のみ許可 |
+| ボリュームへのアクセス制御 | ターゲットごとの InitiatorIds（IQN）。`ControllerPublish` されたノードの IQN のみ許可。M4 からは StorageClass で CHAP（相互 CHAP も可）を選べる（[§8.1](#81-chap-認証m4)） |
 | Node Plugin | `privileged` + `hostNetwork` が必須（iSCSI とマウント操作のため）。専用 Namespace に配置し、Pod Security は `privileged` とする |
 | 証明書の配布 | Controller 側は Secret としてマウント（cert-manager で発行可能）。Agent 側は手動配置。ローテーション時はファイル再読み込みで対応 |
 
-**v1 の既知のリスク**: IQN は自己申告値であり、ストレージネットワークに到達できる攻撃者は詐称できる。また iSCSI のデータ通信は暗号化されない。v1 では**ストレージ用ネットワークの分離**と Windows ファイアウォールでの接続元制限を導入の前提条件とし、CHAP は M4 で対応する。
+**v1 の既知のリスク**: IQN は自己申告値であり、ストレージネットワークに到達できる攻撃者は詐称できる。また iSCSI のデータ通信は暗号化されない。v1 では**ストレージ用ネットワークの分離**と Windows ファイアウォールでの接続元制限を導入の前提条件とする。IQN の詐称には M4 の CHAP で対処できるが、CHAP は認証だけでデータは暗号化しないため、ネットワーク分離の前提は変わらない。
+
+### 8.1 CHAP 認証（M4）
+
+**資格情報の受け渡し**: CSI の secrets を使う。StorageClass の `csi.storage.k8s.io/controller-publish-secret-*` と `csi.storage.k8s.io/node-stage-secret-*` に**同じ Secret** を指定すると、external-attacher が `ControllerPublishVolume` に、kubelet が `NodeStageVolume` に、その中身を渡す。Controller はそれを Agent に渡してターゲットに設定し、Node Plugin はノードレコードに設定してからログインする。Secret 名には external-provisioner のテンプレート（`${pvc.namespace}` など）が使えるので、名前空間ごと・PVC ごとにシークレットを分けることもできる。secrets を指定しない StorageClass では、これまでどおり CHAP を使わない。
+
+Secret のキーは Kubernetes の in-tree iSCSI ボリュームや csi-driver-iscsi と同じにする（移行しやすくするため）:
+
+| キー | 意味 |
+|---|---|
+| `node.session.auth.username` / `node.session.auth.password` | イニシエータがターゲットに対して名乗る CHAP のユーザー名とシークレット。CHAP を使うなら両方必須 |
+| `node.session.auth.username_in` / `node.session.auth.password_in` | 相互 CHAP でターゲットがイニシエータに対して名乗るもの。任意だが、指定するなら両方 |
+
+**検証**（Controller・Node Plugin・Agent のそれぞれで、副作用の前に行う。不正なら `INVALID_ARGUMENT`）: 上のキー以外が secrets にあっても無視する（他の用途と Secret を共用できるように）。ユーザー名は 1〜223 文字の印字可能な ASCII（空白を除く）、シークレットは 12〜16 文字の印字可能な ASCII（V9）。相互 CHAP のシークレットは一方向のものと同じであってはならない（RFC 7143 の要求）。
+
+**ターゲット側**: [§7.3](#73-各操作の手順) の `AllowInitiator` を参照。CHAP の状態は `Get-IscsiServerTarget` の `EnableChap` / `EnableReverseChap` から読み、`Volume.chap_enabled` / `reverse_chap_enabled` として返す（V17）。シークレットは `Set-IscsiServerTarget` に `PSCredential` で渡し、PowerShell には固定スクリプト + 標準入力の JSON で渡すので、コマンドラインにもログにも現れない。Agent のリクエストは Controller・Agent のどちらでもログに出さない（protobuf-go は `debug_redact` に対応しておらず、`protosanitizer` も CSI の proto にしか効かないため）。
+
+**ノード側**: ログインの前に `iscsiadm -m node -o update` で `node.session.auth.authmethod`（`CHAP` / `None`）、`username` / `password`、`username_in` / `password_in` を毎回設定する（ensure。CHAP を使わないときは空にする）。ステージ情報にはシークレットを書かない。`NodeUnstageVolume` のログアウトと `NodeExpandVolume` の再スキャンは認証が要らず、ノード再起動後は kubelet が `NodeStageVolume` で secrets を渡し直すため。ノードレコードは `NodeUnstageVolume` で削除される。
+
+**バージョンスキュー**: CHAP を指定した `AllowInitiator` を CHAP を知らない古い Agent が受けると、フィールドを無視して CHAP なしで IQN を許可してしまう。Controller は応答の `chap_enabled` / `reverse_chap_enabled` を要求と突き合わせ、違えば `FAILED_PRECONDITION` を返して、CHAP なしで公開されたことに気付けるようにする（このとき IQN は許可されたままだが、CHAP 導入前と同じ状態であり、ノードは CHAP 付きでログインしようとする）。古い Controller は CHAP を指定しないので、新しい Agent は CHAP を無効のまま扱う。
+
+**シークレットのローテーション**: Secret を書き換えると、次の `ControllerPublishVolume` と `NodeStageVolume` から新しい値が使われる。ログイン済みのセッションは切れないが、接続が切れて open-iscsi が再ログインするときはノードレコードの古い値を使うため、ターゲット側だけが新しい値になっていると再接続に失敗する。ローテーションは Pod を止めてボリュームをデタッチしてから行う。
+
+**既知のリスク**: `iscsiadm` はシークレットをコマンドライン引数で受け取る（標準入力などから読む方法がない）ため、実行中の短い間、ホストの `/proc/<pid>/cmdline` から読める。ノードのホストに入れる利用者はそもそもノードレコード（`/etc/iscsi/nodes`）も読めるため、これは受け入れる。
 
 ## 9. 障害時の挙動
 
@@ -468,7 +511,7 @@ metrics:                         # M3。省略時はメトリクスを公開し�
 **Kubernetes 側**
 
 - `CSIDriver` オブジェクト: `attachRequired: true`、`podInfoOnMount: false`、`fsGroupPolicy: File`、`volumeLifecycleModes: [Persistent]`
-- Controller: Deployment（レプリカ 2 + リーダー選出）。サイドカーは external-provisioner / external-attacher / external-resizer / livenessprobe。バックエンド設定は Secret からマウント
+- Controller: Deployment（レプリカ 2 + リーダー選出）。サイドカーは external-provisioner / external-attacher / external-resizer / livenessprobe。バックエンド設定は Secret からマウント。external-attacher には CHAP の Secret を読むため `secrets` の `get` を許可する（M4。upstream の定義にある `list` は名前を指定した取得には要らないので付けない）
 - Node Plugin: DaemonSet。サイドカーは node-driver-registrar / livenessprobe。`hostNetwork: true`、`privileged: true`。ホストの `/` を `/host` に、`/var/lib/kubelet` を `Bidirectional` で、`/dev` をマウント
 - サイドカーのバージョンは実装時点の最新安定版に固定する
 - マニフェストは kustomize ベースで `deploy/` に置く（Helm chart 化は要望次第）
@@ -520,6 +563,7 @@ internal/
   mounter/                   # k8s.io/mount-utils のラッパーと、その fake
   stage/                     # ステージ情報の永続化
   iqn/                       # iSCSI 名の検証（Controller と Agent で共用）
+  chap/                      # CHAP の資格情報の読み取りと検証（Controller・Node Plugin・Agent で共用。M4）
   keylock/                   # ボリューム単位の TryLock（Controller、Node、Agent で共用）
   requestid/                 # リクエスト ID の受け渡し
   metrics/                   # Prometheus のレジストリ、gRPC メトリクス、/metrics の HTTP サーバー（共用）
@@ -597,7 +641,7 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 | **M1** | Agent: proto 定義、`fake` / `powershell` バックエンド、Create / Delete / Get / Allow / Deny、mTLS、Windows サービス化 | Windows Server 上で結合テストが通る（実装済み。2026-12-03 に実機で結合テスト通過） |
 | **M2** | Controller と Node Plugin の基本機能、マニフェスト | PVC 作成 → Pod からマウント → 削除が通り、csi-sanity が通る（実装済み。csi-sanity はフェイクの iSCSI とマウンタ、実際の Agent 実装 + フェイクの Target Server で通過。2026-12-04 に実クラスタで動作確認済み） |
 | **M3** | ボリューム拡張、raw ブロック、`GetCapacity`、メトリクス、孤児検出 | 外部ストレージ E2E の該当スイートが通る（実装済み。csi-sanity は通過。2026-12-05 に [test/e2e/testdriver.yaml](../test/e2e/testdriver.yaml) で実クラスタの E2E 74 件が通過） |
-| **M4** | CHAP、スナップショット／クローン、マルチパス（優先度は要相談） | — |
+| **M4** | CHAP（最初に着手。2026-12-05 決定）、スナップショット／クローン、マルチパス | CHAP: CHAP と相互 CHAP を指定した StorageClass で外部ストレージ E2E が通る |
 
 ## 15. 検討した代替案
 
@@ -635,6 +679,7 @@ iSCSI はホストのカーネルと `iscsid` に依存するため、kind な�
 | V14 | IPv6 ポータルでログインしたときの `/dev/disk/by-path` のリンク名（`ip-[addr]:port-…` を想定） | Node Plugin のデバイス特定 |
 | V15 | セッションのある仮想ディスクを `Resize-IscsiVirtualDisk` で拡張できるか（動的・固定それぞれ） | `VolumeExpansion.ONLINE` の広告。できなければ `OFFLINE` に変える |
 | V16 | `DriveInfo.AvailableFreeSpace` がプールのあるボリュームの空き容量を表すか（マウントポイントのフォルダの場合を含む） | `GetCapacity` とメトリクスの値 |
+| V17 | `Set-IscsiServerTarget` の `-EnableChap` / `-Chap` / `-EnableReverseChap` / `-ReverseChap` の挙動（`-EnableChap $false` を資格情報なしで指定できるか、`Get-IscsiServerTarget` の `EnableChap` / `EnableReverseChap` で状態を読めるか）と、Linux の open-iscsi から CHAP・相互 CHAP でログインできるか | M4 の CHAP の実装 |
 
 実機での確認結果（2026-12-03、1 台で結合テストを実行）:
 
@@ -661,7 +706,7 @@ V1、V11、V12（M3 からは拡張・一覧・空き容量の取得も）は `i
 | Q2 | サポートする Windows Server のバージョン | 2019 / 2022 / 2025 |
 | Q3 | サポートするノード OS・ディストリビューション | Linux のみ（open-iscsi が動くもの） |
 | Q4 | ~~想定規模。サーバー 1 台あたり約 256 ボリュームという上限は許容できるか~~ | **決定済み (2026-12-02)**: 許容できる。「1 ボリューム = 1 ターゲット」で確定 |
-| Q5 | CHAP は v1 に必要か | 不要（ネットワーク分離を前提に M4 へ） |
+| Q5 | ~~CHAP は v1 に必要か~~ | **決定済み (2026-12-05)**: v1 には入れず、M4 の最初に対応する（[§8.1](#81-chap-認証m4)） |
 | Q6 | スナップショット／クローンの優先度 | M4 |
 | Q7 | 配布形式（kustomize のみか、Helm chart も必要か） | kustomize |
 

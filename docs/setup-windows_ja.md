@@ -126,7 +126,7 @@ New-NetFirewallRule -DisplayName 'csi-winsrv-iscsi agent' -Direction Inbound -Pr
 New-NetFirewallRule -DisplayName 'iSCSI target (csi-winsrv-iscsi)' -Direction Inbound -Protocol TCP -LocalPort 3260 -RemoteAddress <ノードのアドレス範囲> -Action Allow
 ```
 
-v1 は CHAP を使わず、IQN によるアクセス制御だけに頼る。そのため iSCSI の通信は、ストレージ用に分離したネットワークに限ることを前提とする（[design.md](design.md) §8）。
+既定では、アクセス制御は IQN だけに頼る。StorageClass で CHAP も必須にできる（[setup-kubernetes_ja.md](setup-kubernetes_ja.md#chap)）。設定は Agent がターゲットごとに行うので、Windows Server 側での作業はない。CHAP は iSCSI の通信を暗号化しないため、いずれの場合も通信はストレージ用に分離したネットワークに限ることを前提とする（[design.md](design.md) §8）。
 
 ## 運用
 

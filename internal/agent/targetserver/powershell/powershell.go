@@ -17,6 +17,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 )
 
 //go:embed scripts/*.ps1
@@ -47,6 +48,7 @@ const (
 	opGetTarget           = "get-target"
 	opNewTarget           = "new-target"
 	opSetTargetInitiators = "set-target-initiators"
+	opSetTargetChap       = "set-target-chap"
 	opRemoveTarget        = "remove-target"
 	opAddLUNMapping       = "add-lun-mapping"
 	opRemoveLUNMapping    = "remove-lun-mapping"
@@ -145,7 +147,7 @@ func New(runner Runner, logger *slog.Logger, opts ...Option) (*Client, error) {
 	ops := []string{
 		opCheckPrerequisites, opGetPortals, opGetVirtualDisk, opNewVirtualDisk, opRemoveVirtualDisk, opDeleteFile,
 		opResizeVirtualDisk, opListVirtualDisks, opGetFreeSpace,
-		opGetTarget, opNewTarget, opSetTargetInitiators, opRemoveTarget, opListTargets,
+		opGetTarget, opNewTarget, opSetTargetInitiators, opSetTargetChap, opRemoveTarget, opListTargets,
 		opAddLUNMapping, opRemoveLUNMapping,
 	}
 
@@ -304,6 +306,24 @@ func (c *Client) SetTargetInitiators(ctx context.Context, name string, ids []tar
 	return err
 }
 
+// SetTargetChap implements [targetserver.Client].
+func (c *Client) SetTargetChap(ctx context.Context, name string, auth chap.Auth) error {
+	params := chapParams{Name: name}
+
+	// Zero credentials are left out so that the script reads them as "disable".
+	if auth.Enabled() {
+		params.Chap = &credentialParams{Username: auth.Initiator.Username, Secret: auth.Initiator.Secret}
+	}
+
+	if auth.Mutual() {
+		params.ReverseChap = &credentialParams{Username: auth.Target.Username, Secret: auth.Target.Secret}
+	}
+
+	_, err := c.run(ctx, opSetTargetChap, params)
+
+	return err
+}
+
 // RemoveTarget implements [targetserver.Client].
 func (c *Client) RemoveTarget(ctx context.Context, name string) error {
 	_, err := c.run(ctx, opRemoveTarget, nameParams{Name: name})
@@ -353,6 +373,17 @@ type newTargetParams struct {
 type initiatorParams struct {
 	Name         string   `json:"name"`
 	InitiatorIDs []string `json:"initiatorIds"`
+}
+
+type credentialParams struct {
+	Username string `json:"username"`
+	Secret   string `json:"secret"`
+}
+
+type chapParams struct {
+	Name        string            `json:"name"`
+	Chap        *credentialParams `json:"chap,omitempty"`
+	ReverseChap *credentialParams `json:"reverseChap,omitempty"`
 }
 
 type mappingParams struct {

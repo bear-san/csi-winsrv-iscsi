@@ -20,6 +20,7 @@ import (
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/server"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver/fake"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/volume"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 )
 
 const (
@@ -195,6 +196,44 @@ func TestServer_VolumeLifecycle(t *testing.T) {
 
 	_, err = c.GetVolume(t.Context(), &agentv1.GetVolumeRequest{Pool: "default", Name: volName})
 	wantCode(t, err, codes.NotFound)
+}
+
+func TestServer_AllowInitiator_Chap(t *testing.T) {
+	t.Parallel()
+
+	client := fake.New()
+	c, _ := startServer(t, client, server.Config{})
+
+	if _, err := c.CreateVolume(t.Context(), createReq()); err != nil {
+		t.Fatal(err)
+	}
+
+	initiator := &agentv1.ChapCredentials{Username: "node", Secret: "secret-aaaaaa"}
+	target := &agentv1.ChapCredentials{Username: "target", Secret: "secret-bbbbbb"}
+
+	resp, err := c.AllowInitiator(t.Context(), &agentv1.AllowInitiatorRequest{
+		Name: volName, InitiatorIqn: iqnA, Exclusive: true, Chap: initiator, ReverseChap: target,
+	})
+	if err != nil {
+		t.Fatalf("AllowInitiator() error = %v", err)
+	}
+
+	if !resp.GetVolume().GetChapEnabled() || !resp.GetVolume().GetReverseChapEnabled() {
+		t.Errorf("AllowInitiator() volume = %v, want CHAP and reverse CHAP enabled", resp.GetVolume())
+	}
+
+	want := chap.Auth{
+		Initiator: chap.Credential{Username: "node", Secret: "secret-aaaaaa"},
+		Target:    chap.Credential{Username: "target", Secret: "secret-bbbbbb"},
+	}
+	if diff := cmp.Diff(want, client.Chap(volName)); diff != "" {
+		t.Errorf("target CHAP mismatch (-want +got):\n%s", diff)
+	}
+
+	_, err = c.AllowInitiator(t.Context(), &agentv1.AllowInitiatorRequest{
+		Name: volName, InitiatorIqn: iqnA, ReverseChap: target,
+	})
+	wantCode(t, err, codes.InvalidArgument)
 }
 
 func TestServer_CreateVolume_Fixed(t *testing.T) {

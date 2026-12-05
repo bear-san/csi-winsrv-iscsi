@@ -2,6 +2,7 @@ package volume_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -9,6 +10,7 @@ import (
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver/fake"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/volume"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 )
 
 const (
@@ -542,7 +544,7 @@ func TestManager_AllowInitiator(t *testing.T) {
 	createVolume(t, m)
 
 	for range 2 {
-		v, err := m.AllowInitiator(t.Context(), "", volName, iqnA, true)
+		v, err := m.AllowInitiator(t.Context(), volume.AllowRequest{Name: volName, IQN: iqnA, Exclusive: true})
 		if err != nil {
 			t.Fatalf("AllowInitiator() error = %v", err)
 		}
@@ -569,13 +571,19 @@ func TestManager_AllowInitiator_CaseInsensitive(t *testing.T) {
 	m, client := newManager(t)
 	createVolume(t, m)
 
-	if _, err := m.AllowInitiator(t.Context(), "", volName, iqnA, true); err != nil {
+	if _, err := m.AllowInitiator(
+		t.Context(),
+		volume.AllowRequest{Name: volName, IQN: iqnA, Exclusive: true},
+	); err != nil {
 		t.Fatal(err)
 	}
 
 	before := len(client.Calls())
 
-	if _, err := m.AllowInitiator(t.Context(), "", volName, "IQN.2004-10.COM.UBUNTU:01:AAAA", true); err != nil {
+	if _, err := m.AllowInitiator(
+		t.Context(),
+		volume.AllowRequest{Name: volName, IQN: "IQN.2004-10.COM.UBUNTU:01:AAAA", Exclusive: true},
+	); err != nil {
 		t.Fatalf("AllowInitiator() error = %v", err)
 	}
 
@@ -600,7 +608,7 @@ func TestManager_InitiatorMethodAsReported(t *testing.T) {
 
 	before := len(client.Calls())
 
-	v, err := m.AllowInitiator(t.Context(), "", volName, iqnA, true)
+	v, err := m.AllowInitiator(t.Context(), volume.AllowRequest{Name: volName, IQN: iqnA, Exclusive: true})
 	if err != nil {
 		t.Fatalf("AllowInitiator() error = %v", err)
 	}
@@ -636,16 +644,19 @@ func TestManager_AllowInitiator_Exclusive(t *testing.T) {
 	m, _ := newManager(t)
 	createVolume(t, m)
 
-	if _, err := m.AllowInitiator(t.Context(), "", volName, iqnA, true); err != nil {
+	if _, err := m.AllowInitiator(
+		t.Context(),
+		volume.AllowRequest{Name: volName, IQN: iqnA, Exclusive: true},
+	); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err := m.AllowInitiator(t.Context(), "", volName, iqnB, true)
+	_, err := m.AllowInitiator(t.Context(), volume.AllowRequest{Name: volName, IQN: iqnB, Exclusive: true})
 	if !errors.Is(err, volume.ErrFailedPrecondition) {
 		t.Fatalf("AllowInitiator() error = %v, want ErrFailedPrecondition", err)
 	}
 
-	v, err := m.AllowInitiator(t.Context(), "", volName, iqnB, false)
+	v, err := m.AllowInitiator(t.Context(), volume.AllowRequest{Name: volName, IQN: iqnB})
 	if err != nil {
 		t.Fatalf("non-exclusive AllowInitiator() error = %v", err)
 	}
@@ -660,28 +671,164 @@ func TestManager_AllowInitiator_Errors(t *testing.T) {
 
 	m, client := newManager(t)
 
-	if _, err := m.AllowInitiator(t.Context(), "", volName, iqnA, true); !errors.Is(err, volume.ErrNotFound) {
+	_, err := m.AllowInitiator(t.Context(), volume.AllowRequest{Name: volName, IQN: iqnA, Exclusive: true})
+	if !errors.Is(err, volume.ErrNotFound) {
 		t.Errorf("AllowInitiator() on missing volume error = %v, want ErrNotFound", err)
 	}
 
-	if _, err := m.AllowInitiator(
-		t.Context(),
-		"",
-		volName,
-		"not-an-iqn",
-		true,
-	); !errors.Is(
-		err,
-		volume.ErrInvalidArgument,
-	) {
+	_, err = m.AllowInitiator(t.Context(), volume.AllowRequest{Name: volName, IQN: "not-an-iqn", Exclusive: true})
+	if !errors.Is(err, volume.ErrInvalidArgument) {
 		t.Errorf("AllowInitiator() with bad IQN error = %v, want ErrInvalidArgument", err)
 	}
 
 	createVolume(t, m)
 	client.SetError(fake.OpSetTargetInitiators, errInjected)
 
-	if _, err := m.AllowInitiator(t.Context(), "", volName, iqnA, true); !errors.Is(err, errInjected) {
+	_, err = m.AllowInitiator(t.Context(), volume.AllowRequest{Name: volName, IQN: iqnA, Exclusive: true})
+	if !errors.Is(err, errInjected) {
 		t.Errorf("AllowInitiator() error = %v, want injected error", err)
+	}
+}
+
+func chapAuth(mutual bool) chap.Auth {
+	a := chap.Auth{Initiator: chap.Credential{Username: "node", Secret: "secret-aaaaaa"}}
+	if mutual {
+		a.Target = chap.Credential{Username: "target", Secret: "secret-bbbbbb"}
+	}
+
+	return a
+}
+
+func TestManager_AllowInitiator_Chap(t *testing.T) {
+	t.Parallel()
+
+	m, client := newManager(t)
+	createVolume(t, m)
+
+	steps := []struct {
+		name string
+		auth chap.Auth
+		// wantSet is whether CHAP is written; disabled CHAP is written only to turn it off.
+		wantSet bool
+	}{
+		{name: "no CHAP", auth: chap.Auth{}, wantSet: false},
+		{name: "one-way", auth: chapAuth(false), wantSet: true},
+		{name: "again, since the secret may have changed", auth: chapAuth(false), wantSet: true},
+		{name: "mutual", auth: chapAuth(true), wantSet: true},
+		{name: "turned off", auth: chap.Auth{}, wantSet: true},
+		{name: "already off", auth: chap.Auth{}, wantSet: false},
+	}
+
+	for _, step := range steps {
+		before := len(client.Calls())
+
+		v, err := m.AllowInitiator(
+			t.Context(),
+			volume.AllowRequest{Name: volName, IQN: iqnA, Exclusive: true, Auth: step.auth},
+		)
+		if err != nil {
+			t.Fatalf("%s: AllowInitiator() error = %v", step.name, err)
+		}
+
+		if v.ChapEnabled != step.auth.Enabled() || v.ReverseChapEnabled != step.auth.Mutual() {
+			t.Errorf("%s: volume CHAP = %v/%v", step.name, v.ChapEnabled, v.ReverseChapEnabled)
+		}
+
+		if got := slices.Contains(client.Calls()[before:], fake.OpSetTargetChap); got != step.wantSet {
+			t.Errorf("%s: SetTargetChap called = %v, want %v", step.name, got, step.wantSet)
+		}
+
+		if diff := cmp.Diff(step.auth, client.Chap(volName)); step.wantSet && diff != "" {
+			t.Errorf("%s: target CHAP mismatch (-want +got):\n%s", step.name, diff)
+		}
+
+		got, err := m.Get(t.Context(), "", volName)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got.ChapEnabled != step.auth.Enabled() || got.ReverseChapEnabled != step.auth.Mutual() {
+			t.Errorf("%s: Get() CHAP = %v/%v", step.name, got.ChapEnabled, got.ReverseChapEnabled)
+		}
+	}
+}
+
+// CHAP must be in place before the IQN is allowed, or the initiator could log in without it.
+func TestManager_AllowInitiator_ChapBeforeInitiators(t *testing.T) {
+	t.Parallel()
+
+	m, client := newManager(t)
+	createVolume(t, m)
+
+	before := len(client.Calls())
+
+	_, err := m.AllowInitiator(t.Context(), volume.AllowRequest{Name: volName, IQN: iqnA, Auth: chapAuth(false)})
+	if err != nil {
+		t.Fatalf("AllowInitiator() error = %v", err)
+	}
+
+	calls := client.Calls()[before:]
+	if slices.Index(calls, fake.OpSetTargetChap) > slices.Index(calls, fake.OpSetTargetInitiators) {
+		t.Errorf("calls = %v, want SetTargetChap before SetTargetInitiators", calls)
+	}
+
+	client.SetError(fake.OpSetTargetChap, errInjected)
+
+	_, err = m.AllowInitiator(t.Context(), volume.AllowRequest{Name: volName, IQN: iqnB, Auth: chapAuth(false)})
+	if !errors.Is(err, errInjected) {
+		t.Fatalf("AllowInitiator() error = %v, want injected error", err)
+	}
+
+	v, err := m.Get(t.Context(), "", volName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if slices.Contains(v.InitiatorIQNs, iqnB) {
+		t.Error("the IQN was allowed although setting CHAP failed")
+	}
+}
+
+func TestManager_AllowInitiator_ChapRejected(t *testing.T) {
+	t.Parallel()
+
+	m, client := newManager(t)
+	createVolume(t, m)
+
+	if _, err := m.AllowInitiator(
+		t.Context(),
+		volume.AllowRequest{Name: volName, IQN: iqnA, Exclusive: true},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := map[string]struct {
+		req  volume.AllowRequest
+		want error
+	}{
+		"invalid credentials": {
+			req: volume.AllowRequest{Name: volName, IQN: iqnA, Auth: chap.Auth{
+				Initiator: chap.Credential{Username: "node", Secret: "short"},
+			}},
+			want: volume.ErrInvalidArgument,
+		},
+		"another initiator": {
+			req:  volume.AllowRequest{Name: volName, IQN: iqnB, Exclusive: true, Auth: chapAuth(false)},
+			want: volume.ErrFailedPrecondition,
+		},
+	}
+
+	for name, tt := range tests {
+		before := len(client.Calls())
+
+		_, err := m.AllowInitiator(t.Context(), tt.req)
+		if !errors.Is(err, tt.want) {
+			t.Errorf("%s: AllowInitiator() error = %v, want %v", name, err, tt.want)
+		}
+
+		if slices.Contains(client.Calls()[before:], fake.OpSetTargetChap) {
+			t.Errorf("%s: CHAP was changed for a rejected request", name)
+		}
 	}
 }
 
@@ -692,7 +839,7 @@ func TestManager_DenyInitiator(t *testing.T) {
 	createVolume(t, m)
 
 	for _, iqn := range []string{iqnA, iqnB} {
-		if _, err := m.AllowInitiator(t.Context(), "", volName, iqn, false); err != nil {
+		if _, err := m.AllowInitiator(t.Context(), volume.AllowRequest{Name: volName, IQN: iqn}); err != nil {
 			t.Fatal(err)
 		}
 	}
