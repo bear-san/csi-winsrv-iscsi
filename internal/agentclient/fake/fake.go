@@ -55,8 +55,10 @@ type Client struct {
 	mu        sync.Mutex
 	volumes   map[string]*agentv1.Volume
 	freeBytes int64
-	errors    map[Method]error
-	calls     []Method
+	// ignoreChap mimics an agent that predates CHAP and ignores the request fields.
+	ignoreChap bool
+	errors     map[Method]error
+	calls      []Method
 }
 
 var _ agentv1.AgentServiceClient = (*Client)(nil)
@@ -91,6 +93,14 @@ func (c *Client) SetConnected(pool, name string, connected bool) {
 	if v, ok := c.volumes[key(pool, name)]; ok {
 		v.Connected = connected
 	}
+}
+
+// IgnoreChap makes AllowInitiator ignore CHAP like an agent that predates it.
+func (c *Client) IgnoreChap() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.ignoreChap = true
 }
 
 // SetFreeBytes sets the free space GetCapacity reports for every pool.
@@ -261,15 +271,20 @@ func (c *Client) AllowInitiator(
 	}
 
 	iqn := req.GetInitiatorIqn()
-	if slices.ContainsFunc(v.GetInitiatorIqns(), func(s string) bool { return strings.EqualFold(s, iqn) }) {
-		return &agentv1.AllowInitiatorResponse{Volume: cloneVolume(v)}, nil
-	}
+	allowed := slices.ContainsFunc(v.GetInitiatorIqns(), func(s string) bool { return strings.EqualFold(s, iqn) })
 
-	if req.GetExclusive() && len(v.GetInitiatorIqns()) > 0 {
+	if !allowed && req.GetExclusive() && len(v.GetInitiatorIqns()) > 0 {
 		return nil, status.Errorf(codes.FailedPrecondition, "volume is already allowed for %v", v.GetInitiatorIqns())
 	}
 
-	v.InitiatorIqns = append(v.InitiatorIqns, iqn)
+	if !c.ignoreChap {
+		v.ChapEnabled = req.GetChap() != nil
+		v.ReverseChapEnabled = req.GetReverseChap() != nil
+	}
+
+	if !allowed {
+		v.InitiatorIqns = append(v.InitiatorIqns, iqn)
+	}
 
 	return &agentv1.AllowInitiatorResponse{Volume: cloneVolume(v)}, nil
 }

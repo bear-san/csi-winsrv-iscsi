@@ -162,6 +162,50 @@ func TestClient_Initiators(t *testing.T) {
 	}
 }
 
+func TestClient_AllowInitiator_Chap(t *testing.T) {
+	t.Parallel()
+
+	creds := &agentv1.ChapCredentials{Username: "node", Secret: "secret-aaaaaa"}
+
+	tests := map[string]struct {
+		ignore             bool
+		chap, reverse      *agentv1.ChapCredentials
+		wantChap, wantRevC bool
+	}{
+		"none":         {},
+		"one-way":      {chap: creds, wantChap: true},
+		"mutual":       {chap: creds, reverse: creds, wantChap: true, wantRevC: true},
+		"old agent":    {ignore: true, chap: creds, reverse: creds},
+		"old, no CHAP": {ignore: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			c := fake.New()
+			if tt.ignore {
+				c.IgnoreChap()
+			}
+
+			create(t, c)
+
+			resp, err := c.AllowInitiator(t.Context(), &agentv1.AllowInitiatorRequest{
+				Pool: "default", Name: "pvc-1", InitiatorIqn: iqnA, Chap: tt.chap, ReverseChap: tt.reverse,
+			})
+			if err != nil {
+				t.Fatalf("AllowInitiator() error = %v", err)
+			}
+
+			v := resp.GetVolume()
+			if v.GetChapEnabled() != tt.wantChap || v.GetReverseChapEnabled() != tt.wantRevC {
+				t.Errorf("AllowInitiator() CHAP = %v/%v, want %v/%v",
+					v.GetChapEnabled(), v.GetReverseChapEnabled(), tt.wantChap, tt.wantRevC)
+			}
+		})
+	}
+}
+
 func TestClient_SetError(t *testing.T) {
 	t.Parallel()
 

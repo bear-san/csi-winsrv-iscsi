@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 )
 
 var (
@@ -69,6 +71,9 @@ type Target struct {
 	InitiatorIDs []InitiatorID `json:"initiatorIds"`
 	LUNMappings  []LUNMapping  `json:"lunMappings"`
 	Connected    bool          `json:"connected"`
+	// ChapEnabled and ReverseChapEnabled report the CHAP settings; the credentials cannot be read back.
+	ChapEnabled        bool `json:"chapEnabled"`
+	ReverseChapEnabled bool `json:"reverseChapEnabled"`
 }
 
 // Portal is an address the iSCSI Target Server listens on.
@@ -116,6 +121,9 @@ type Client interface {
 	NewTarget(ctx context.Context, name, description string) (*Target, error)
 	// SetTargetInitiators replaces the target's whole InitiatorIds list. Returns ErrNotFound if absent.
 	SetTargetInitiators(ctx context.Context, name string, ids []InitiatorID) error
+	// SetTargetChap makes the target require CHAP as auth says, or disables CHAP for the zero Auth.
+	// Returns ErrNotFound if absent.
+	SetTargetChap(ctx context.Context, name string, auth chap.Auth) error
 	// RemoveTarget returns ErrNotFound if absent.
 	RemoveTarget(ctx context.Context, name string) error
 	// ListTargets returns every target on the server.

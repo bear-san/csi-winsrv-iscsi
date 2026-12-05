@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 )
 
 // Op identifies a [targetserver.Client] method.
@@ -30,6 +31,7 @@ const (
 	OpGetTarget           Op = "GetTarget"
 	OpNewTarget           Op = "NewTarget"
 	OpSetTargetInitiators Op = "SetTargetInitiators"
+	OpSetTargetChap       Op = "SetTargetChap"
 	OpRemoveTarget        Op = "RemoveTarget"
 	OpAddLUNMapping       Op = "AddLUNMapping"
 	OpRemoveLUNMapping    Op = "RemoveLUNMapping"
@@ -47,6 +49,7 @@ type Client struct {
 	disks   map[string]targetserver.VirtualDisk
 	files   map[string]struct{}
 	targets map[string]targetserver.Target
+	auths   map[string]chap.Auth
 	portals []targetserver.Portal
 	free    uint64
 	errs    map[Op]error
@@ -62,6 +65,7 @@ func New(portals ...targetserver.Portal) *Client {
 		disks:   map[string]targetserver.VirtualDisk{},
 		files:   map[string]struct{}{},
 		targets: map[string]targetserver.Target{},
+		auths:   map[string]chap.Auth{},
 		portals: slices.Clone(portals),
 		errs:    make(map[Op]error),
 	}
@@ -367,6 +371,38 @@ func (c *Client) SetTargetInitiators(ctx context.Context, name string, ids []tar
 	return nil
 }
 
+// SetTargetChap implements [targetserver.Client].
+func (c *Client) SetTargetChap(ctx context.Context, name string, auth chap.Auth) error {
+	if err := c.begin(ctx, OpSetTargetChap); err != nil {
+		return err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	key := normalize(name)
+
+	t, ok := c.targets[key]
+	if !ok {
+		return fmt.Errorf("target %q: %w", name, targetserver.ErrNotFound)
+	}
+
+	t.ChapEnabled = auth.Enabled()
+	t.ReverseChapEnabled = auth.Mutual()
+	c.targets[key] = t
+	c.auths[key] = auth
+
+	return nil
+}
+
+// Chap returns the CHAP credentials last set on the target, which the real server cannot report.
+func (c *Client) Chap(name string) chap.Auth {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.auths[normalize(name)]
+}
+
 // RemoveTarget implements [targetserver.Client].
 func (c *Client) RemoveTarget(ctx context.Context, name string) error {
 	if err := c.begin(ctx, OpRemoveTarget); err != nil {
@@ -382,6 +418,7 @@ func (c *Client) RemoveTarget(ctx context.Context, name string) error {
 	}
 
 	delete(c.targets, key)
+	delete(c.auths, key)
 
 	return nil
 }

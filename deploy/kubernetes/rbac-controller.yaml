@@ -49,6 +49,11 @@ rules:
   - apiGroups: ["storage.k8s.io"]
     resources: ["volumeattachments/status"]
     verbs: ["patch"]
+  # Reads the CHAP Secret named by csi.storage.k8s.io/controller-publish-secret-*. Upstream also grants
+  # "list", which the attacher does not use to fetch a named Secret.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

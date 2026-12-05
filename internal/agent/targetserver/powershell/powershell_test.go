@@ -14,6 +14,7 @@ import (
 
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver/powershell"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 )
 
 const (
@@ -226,6 +227,7 @@ func targetResult() map[string]any {
 		"initiatorIds": []map[string]any{{"method": "IQN", "value": "iqn.2004-10.com.ubuntu:01:a"}},
 		"lunMappings":  []map[string]any{{"path": diskPath, "lun": 0}},
 		"connected":    true,
+		"chapEnabled":  true,
 	}
 }
 
@@ -246,6 +248,7 @@ func TestClient_GetTarget(t *testing.T) {
 		InitiatorIDs: []targetserver.InitiatorID{{Method: "IQN", Value: "iqn.2004-10.com.ubuntu:01:a"}},
 		LUNMappings:  []targetserver.LUNMapping{{Path: diskPath, LUN: 0}},
 		Connected:    true,
+		ChapEnabled:  true,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("GetTarget() mismatch (-want +got):\n%s", diff)
@@ -296,6 +299,49 @@ func TestClient_SetTargetInitiators(t *testing.T) {
 			}
 
 			assertCall(t, r, "-InitiatorIds $ids", map[string]any{"name": targetName, "initiatorIds": tt.want})
+		})
+	}
+}
+
+func TestClient_SetTargetChap(t *testing.T) {
+	t.Parallel()
+
+	initiator := chap.Credential{Username: "node", Secret: "secret-aaaaaa"}
+	target := chap.Credential{Username: "target", Secret: "secret-bbbbbb"}
+
+	tests := map[string]struct {
+		auth chap.Auth
+		want map[string]any
+	}{
+		"disabled": {auth: chap.Auth{}, want: map[string]any{"name": targetName}},
+		"one-way": {
+			auth: chap.Auth{Initiator: initiator},
+			want: map[string]any{
+				"name": targetName,
+				"chap": map[string]any{"username": "node", "secret": "secret-aaaaaa"},
+			},
+		},
+		"mutual": {
+			auth: chap.Auth{Initiator: initiator, Target: target},
+			want: map[string]any{
+				"name":        targetName,
+				"chap":        map[string]any{"username": "node", "secret": "secret-aaaaaa"},
+				"reverseChap": map[string]any{"username": "target", "secret": "secret-bbbbbb"},
+			},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			c, r := newClient(t, ok(t, nil))
+
+			if err := c.SetTargetChap(t.Context(), targetName, tt.auth); err != nil {
+				t.Fatalf("SetTargetChap() error = %v", err)
+			}
+
+			assertCall(t, r, "Set-IscsiServerTarget @settings", tt.want)
 		})
 	}
 }

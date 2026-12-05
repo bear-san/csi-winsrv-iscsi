@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc/codes"
 
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/driver"
 	initiatorfake "github.com/bear-san/csi-winsrv-iscsi/internal/iscsi/fake"
 	mounterfake "github.com/bear-san/csi-winsrv-iscsi/internal/mounter/fake"
@@ -158,6 +159,66 @@ func TestNode_NodeStageVolume(t *testing.T) {
 	info, err := env.store.Load(volumeID)
 	if err != nil || info.TargetIQN != targetIQN || len(info.Portals) != 1 {
 		t.Errorf("stage information = %+v, %v", info, err)
+	}
+}
+
+func TestNode_NodeStageVolume_Chap(t *testing.T) {
+	t.Parallel()
+
+	env := newNode(t, true)
+	req := env.stageRequest()
+	req.Secrets = map[string]string{
+		chap.KeyUsername: "node", chap.KeyPassword: "secret-aaaaaa",
+		chap.KeyUsernameIn: "target", chap.KeyPasswordIn: "secret-bbbbbb",
+	}
+
+	if _, err := env.node.NodeStageVolume(t.Context(), req); err != nil {
+		t.Fatalf("NodeStageVolume() error = %v", err)
+	}
+
+	want := chap.Auth{
+		Initiator: chap.Credential{Username: "node", Secret: "secret-aaaaaa"},
+		Target:    chap.Credential{Username: "target", Secret: "secret-bbbbbb"},
+	}
+	if diff := cmp.Diff(want, env.initiator.Auth(targetIQN, portal1)); diff != "" {
+		t.Errorf("login CHAP mismatch (-want +got):\n%s", diff)
+	}
+
+	stageDir := filepath.Join(filepath.Dir(env.staging), "stage")
+
+	entries, err := os.ReadDir(stageDir)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("ReadDir(%s) = %v, %v", stageDir, entries, err)
+	}
+
+	for _, e := range entries {
+		data, readErr := os.ReadFile(filepath.Join(stageDir, e.Name()))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+
+		if strings.Contains(string(data), "secret-") {
+			t.Errorf("stage information contains a CHAP secret: %s", data)
+		}
+	}
+}
+
+func TestNode_NodeStageVolume_InvalidSecrets(t *testing.T) {
+	t.Parallel()
+
+	env := newNode(t, true)
+	req := env.stageRequest()
+	req.Secrets = map[string]string{chap.KeyUsername: "node"}
+
+	_, err := env.node.NodeStageVolume(t.Context(), req)
+	wantCode(t, err, codes.InvalidArgument)
+
+	if len(env.initiator.Sessions()) != 0 {
+		t.Errorf("sessions = %v, want none after a rejected request", env.initiator.Sessions())
+	}
+
+	if _, err = env.store.Load(volumeID); err == nil {
+		t.Error("stage information was saved for a rejected request")
 	}
 }
 

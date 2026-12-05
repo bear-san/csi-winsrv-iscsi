@@ -15,6 +15,7 @@ import (
 
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agent/targetserver/powershell"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 )
 
 const (
@@ -57,6 +58,7 @@ func TestIntegration_Lifecycle(t *testing.T) {
 	integrationPrerequisites(t, c)
 	integrationCreate(t, c, path)
 	integrationInitiators(t, c)
+	integrationChap(t, c)
 	integrationInventory(t, c, path, dir)
 	integrationRemove(t, c, path)
 }
@@ -132,6 +134,37 @@ func integrationInitiators(t *testing.T, c *powershell.Client) {
 
 		if target.Description != integrationDesc || target.IQN == "" || len(target.LUNMappings) != 1 {
 			t.Errorf("GetTarget() = %+v", target)
+		}
+	}
+}
+
+// integrationChap verifies design doc V17: the CHAP switches can be set and cleared and are read back.
+func integrationChap(t *testing.T, c *powershell.Client) {
+	t.Helper()
+
+	steps := []chap.Auth{
+		{Initiator: chap.Credential{Username: "csi-integration", Secret: "secret-aaaaaa"}},
+		{
+			Initiator: chap.Credential{Username: "csi-integration", Secret: "secret-aaaaaa"},
+			Target:    chap.Credential{Username: "csi-integration-target", Secret: "secret-bbbbbb"},
+		},
+		{},
+	}
+
+	for _, auth := range steps {
+		err := c.SetTargetChap(t.Context(), integrationName, auth)
+		if err != nil {
+			t.Fatalf("SetTargetChap(%v) error = %v", auth, err)
+		}
+
+		target, err := c.GetTarget(t.Context(), integrationName)
+		if err != nil {
+			t.Fatalf("GetTarget() error = %v", err)
+		}
+
+		if target.ChapEnabled != auth.Enabled() || target.ReverseChapEnabled != auth.Mutual() {
+			t.Errorf("after SetTargetChap(%v): ChapEnabled = %v, ReverseChapEnabled = %v",
+				auth, target.ChapEnabled, target.ReverseChapEnabled)
 		}
 	}
 }

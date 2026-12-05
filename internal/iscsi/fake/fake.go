@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 )
 
 // Op names an operation for error injection.
@@ -34,6 +36,7 @@ type Initiator struct {
 
 	mu       sync.Mutex
 	sessions []Session
+	auths    map[Session]chap.Auth
 	rescans  []Session
 	errors   map[Op]func(Session) error
 }
@@ -41,7 +44,11 @@ type Initiator struct {
 // New returns an Initiator. onLogin, when not nil, runs after every successful login,
 // which lets tests create the device that a real login makes udev create.
 func New(onLogin func(Session)) *Initiator {
-	return &Initiator{onLogin: onLogin, errors: make(map[Op]func(Session) error)}
+	return &Initiator{
+		onLogin: onLogin,
+		auths:   make(map[Session]chap.Auth),
+		errors:  make(map[Op]func(Session) error),
+	}
 }
 
 // SetError makes op return fn's result for each session until fn is set to nil.
@@ -60,8 +67,16 @@ func (i *Initiator) Sessions() []Session {
 	return slices.Clone(i.sessions)
 }
 
-// Login logs in to target through portal. Logging in again is a no-op.
-func (i *Initiator) Login(_ context.Context, target, portal string) error {
+// Auth returns the CHAP configuration of the last login to target through portal.
+func (i *Initiator) Auth(target, portal string) chap.Auth {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
+	return i.auths[Session{Target: target, Portal: portal}]
+}
+
+// Login logs in to target through portal. Logging in again only updates the CHAP configuration.
+func (i *Initiator) Login(_ context.Context, target, portal string, auth chap.Auth) error {
 	s := Session{Target: target, Portal: portal}
 
 	err := i.inject(OpLogin, s)
@@ -73,6 +88,8 @@ func (i *Initiator) Login(_ context.Context, target, portal string) error {
 	if !slices.Contains(i.sessions, s) {
 		i.sessions = append(i.sessions, s)
 	}
+
+	i.auths[s] = auth
 	i.mu.Unlock()
 
 	if i.onLogin != nil {
@@ -95,6 +112,7 @@ func (i *Initiator) Logout(_ context.Context, target, portal string) error {
 	defer i.mu.Unlock()
 
 	i.sessions = slices.DeleteFunc(i.sessions, func(x Session) bool { return x == s })
+	delete(i.auths, s)
 
 	return nil
 }

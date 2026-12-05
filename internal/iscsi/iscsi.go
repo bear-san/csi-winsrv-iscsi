@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 )
 
 // Exit codes of iscsiadm (open-iscsi include/iscsi_err.h).
@@ -74,7 +76,8 @@ func New(runner Runner) *Client {
 
 // Login ensures a node record for target through portal and a session on it.
 // The record is set to manual startup because kubelet stages the volume again after a reboot.
-func (c *Client) Login(ctx context.Context, target, portal string) error {
+// The zero auth logs in without CHAP.
+func (c *Client) Login(ctx context.Context, target, portal string, auth chap.Auth) error {
 	node := nodeArgs(target, portal)
 
 	// V13: assumes "-o new" on an existing record exits with 15, like a login to an existing session.
@@ -83,9 +86,12 @@ func (c *Client) Login(ctx context.Context, target, portal string) error {
 		return fmt.Errorf("create node record: %w", err)
 	}
 
-	err = c.run(ctx, append(node, "--op", "update", "--name", "node.startup", "--value", "manual"))
-	if err != nil {
-		return fmt.Errorf("update node record: %w", err)
+	for _, setting := range recordSettings(auth) {
+		err = c.run(ctx, append(node, "--op", "update", "--name", setting[0], "--value", setting[1]))
+		if err != nil {
+			// The value is left out because it may be a secret.
+			return fmt.Errorf("update %s of the node record: %w", setting[0], err)
+		}
 	}
 
 	err = c.run(ctx, append(node, "--login"), ExitSessionExists)
@@ -123,6 +129,24 @@ func (c *Client) Rescan(ctx context.Context, target, portal string) error {
 	}
 
 	return nil
+}
+
+// recordSettings writes every CHAP field, emptying unused ones, so that a record left with other
+// credentials by an earlier login is brought in line.
+func recordSettings(auth chap.Auth) [][2]string {
+	method := "None"
+	if auth.Enabled() {
+		method = "CHAP"
+	}
+
+	return [][2]string{
+		{"node.startup", "manual"},
+		{"node.session.auth.authmethod", method},
+		{chap.KeyUsername, auth.Initiator.Username},
+		{chap.KeyPassword, auth.Initiator.Secret},
+		{chap.KeyUsernameIn, auth.Target.Username},
+		{chap.KeyPasswordIn, auth.Target.Secret},
+	}
 }
 
 func nodeArgs(target, portal string) []string {

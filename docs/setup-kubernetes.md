@@ -187,6 +187,40 @@ allowVolumeExpansion: true
 - **Size**: rounded up to a MiB. The minimum is 4 MiB and the default is 1 GiB. The maximum is the agent's `limits.maxVolumeSizeBytes`.
 - **Expansion**: with `allowVolumeExpansion: true`, raise the PVC's `resources.requests.storage`. The VHDX grows on the Windows Server, and the node rescans the session and grows the file system, also while a Pod uses the volume. Volumes cannot shrink.
 
+### CHAP
+
+Without CHAP, a target accepts any initiator that presents an allowed IQN, and IQNs are easy to fake. To require CHAP, put the credentials in a Secret and name it in the StorageClass:
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: winsrv-iscsi-chap
+  namespace: csi-winsrv-iscsi
+type: Opaque
+stringData:
+  node.session.auth.username: k8s-nodes
+  node.session.auth.password: <12 to 16 characters>
+  # Optional: mutual CHAP, where the target proves itself to the node too.
+  node.session.auth.username_in: winsrv01
+  node.session.auth.password_in: <12 to 16 characters, different from the one above>
+```
+
+```yaml
+parameters:
+  csi.storage.k8s.io/controller-publish-secret-name: winsrv-iscsi-chap
+  csi.storage.k8s.io/controller-publish-secret-namespace: csi-winsrv-iscsi
+  csi.storage.k8s.io/node-stage-secret-name: winsrv-iscsi-chap
+  csi.storage.k8s.io/node-stage-secret-namespace: csi-winsrv-iscsi
+```
+
+- **Both pairs of keys name the same Secret.** The attacher passes it to the controller, which sets CHAP on the target. Kubelet passes it to the node plugin, which logs in with it.
+- **Values**: user names are 1 to 223 printable ASCII characters, and passwords 12 to 16, both without spaces. Mutual CHAP needs a password that differs from the one-way password. Anything else fails with `InvalidArgument`.
+- **Separate credentials**: the Secret name may use templates such as `${pvc.namespace}`, which gives each namespace its own credentials.
+- **Existing volumes**: StorageClass parameters are copied into each PersistentVolume when it is created, so volumes created before CHAP was added keep working without it.
+- **Changing the password**: edit the Secret while no Pod uses the volume. The new value takes effect at the next attach. A session that is already logged in keeps working, but if it reconnects after the target got the new password, the node still uses the old one and fails.
+- **Encryption**: CHAP authenticates logins but does not encrypt iSCSI traffic, so keep it on a storage network.
+
 ## 6. Check that it works
 
 ```yaml
@@ -264,5 +298,6 @@ The controller's `csi-winsrv-iscsi` container, the node plugin's `csi-winsrv-isc
 | The PVC stays `Pending` (`InvalidArgument`) | Whether the StorageClass `backend` exists in the controller configuration, `pool` exists in the agent configuration, and no unknown parameter is set |
 | The Pod stays `ContainerCreating` (attach fails) | Whether the volume is published to another node (`FailedPrecondition`), or a stale VolumeAttachment remains |
 | The Pod stays `ContainerCreating` (mount fails) | Whether `iscsid` runs on the node, the node can reach the portal (3260/tcp), and the portal is an IP address |
+| The Pod stays `ContainerCreating` (login fails with an authorization failure) | Whether the StorageClass names the same CHAP Secret for both the controller-publish and the node-stage secrets, and the controller's `csi-winsrv-iscsi` reports no `FailedPrecondition` about CHAP (an agent too old for CHAP) |
 | The node plugin does not start | Whether `/etc/iscsi/initiatorname.iscsi` exists on the node and holds a valid IQN of at most 128 bytes |
 | A second node cannot use the same volume | Whether nodes share an IQN (the Windows Server sees them as the same node) |

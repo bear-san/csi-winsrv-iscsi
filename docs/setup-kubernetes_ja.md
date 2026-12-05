@@ -187,6 +187,40 @@ allowVolumeExpansion: true
 - **容量の単位**: 容量は MiB 単位に切り上げる。最小は 4 MiB、指定がなければ 1 GiB。上限は Agent の `limits.maxVolumeSizeBytes`。
 - **拡張**: `allowVolumeExpansion: true` のとき、PVC の `resources.requests.storage` を増やすと拡張できる。Windows Server 側で VHDX が大きくなり、ノードがセッションを再スキャンしてファイルシステムを広げる。Pod が使用中でもよい。縮小はできない。
 
+### CHAP
+
+CHAP を使わない場合、ターゲットは許可された IQN を名乗るイニシエータなら誰でも受け入れる。IQN は簡単に詐称できる。CHAP を必須にするには、資格情報を Secret に入れて StorageClass で指定する。
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: winsrv-iscsi-chap
+  namespace: csi-winsrv-iscsi
+type: Opaque
+stringData:
+  node.session.auth.username: k8s-nodes
+  node.session.auth.password: <12〜16 文字>
+  # 任意: 相互 CHAP。ターゲットもノードに対して自身を証明する。
+  node.session.auth.username_in: winsrv01
+  node.session.auth.password_in: <12〜16 文字。上と異なる値>
+```
+
+```yaml
+parameters:
+  csi.storage.k8s.io/controller-publish-secret-name: winsrv-iscsi-chap
+  csi.storage.k8s.io/controller-publish-secret-namespace: csi-winsrv-iscsi
+  csi.storage.k8s.io/node-stage-secret-name: winsrv-iscsi-chap
+  csi.storage.k8s.io/node-stage-secret-namespace: csi-winsrv-iscsi
+```
+
+- **2 組のキーには同じ Secret を指定する**。attacher が Controller に渡してターゲットに CHAP が設定され、kubelet が Node Plugin に渡してその資格情報でログインする。
+- **値**: ユーザー名は 1〜223 文字、パスワードは 12〜16 文字の印字可能な ASCII で、どちらも空白は使えない。相互 CHAP のパスワードは一方向のものと別の値にする。満たさなければ `InvalidArgument` で失敗する。
+- **資格情報を分ける**: Secret 名には `${pvc.namespace}` などのテンプレートが使えるので、名前空間ごとに別の資格情報にできる。
+- **既存のボリューム**: StorageClass のパラメータは作成時に PersistentVolume へ写されるため、CHAP を追加する前に作ったボリュームは CHAP なしのまま動き続ける。
+- **パスワードの変更**: ボリュームを使う Pod がないときに Secret を書き換える。新しい値は次のアタッチから使われる。ログイン済みのセッションはそのまま動くが、ターゲットだけが新しいパスワードになった後で再接続すると、ノードは古い値を使うため失敗する。
+- **暗号化**: CHAP はログインを認証するだけで iSCSI の通信は暗号化しないので、ストレージ用のネットワークで使う。
+
 ## 6. 動作を確認する
 
 ```yaml
@@ -264,5 +298,6 @@ kubectl get pv -o json | kubectl -n csi-winsrv-iscsi exec -i deploy/csi-winsrv-i
 | PVC が `Pending` のまま（`InvalidArgument`） | StorageClass の `backend` が Controller 設定にあるか。`pool` が Agent 設定にあるか。未知のパラメータを書いていないか |
 | Pod が `ContainerCreating` のまま（attach で失敗） | 別のノードに公開済み（`FailedPrecondition`）でないか。古い VolumeAttachment が残っていないか |
 | Pod が `ContainerCreating` のまま（mount で失敗） | ノードで `iscsid` が動いているか。ノードからポータル（3260/tcp）に届くか。ポータルが IP アドレスか |
+| Pod が `ContainerCreating` のまま（ログインが認証エラーで失敗） | StorageClass の controller-publish と node-stage の secrets に同じ CHAP の Secret を指定しているか。Controller の `csi-winsrv-iscsi` が CHAP について `FailedPrecondition`（CHAP に対応していない古い Agent）を返していないか |
 | Node Plugin が起動しない | ノードに `/etc/iscsi/initiatorname.iscsi` があり、正しい IQN（128 バイト以下）が書かれているか |
 | 2 台目のノードで同じボリュームが使えない | IQN がノード間で重複していないか（Windows 側では同じノードに見える） |

@@ -45,16 +45,17 @@ flowchart LR
 - 複数の Windows Server（backend）と、サーバーごとの複数の VHDX 配置ディレクトリ（pool）
 - 冪等な操作。途中で失敗しても、リトライで正しい状態に収束する
 - Controller と Agent の間の mTLS。証明書は再起動なしでローテーションできる
+- iSCSI のログインの CHAP・相互 CHAP（任意。StorageClass ごとに設定）
 
 今後の予定（[マイルストーン](docs/design.md#14-マイルストーン)）:
 
-- **M4**: CHAP、スナップショットとクローン、マルチパス
+- **M4**: スナップショットとクローン、マルチパス
 
 ## 動作要件
 
 - **Windows Server**: iSCSI Target Server の役割を入れた Windows Server（2019 / 2022 / 2025 を想定）。
 - **Kubernetes**: Linux ノードに open-iscsi が入って `iscsid` が動いており、イニシエータ名がノードごとに一意であること。
-- **ネットワーク**: ノードから Windows Server の 3260/tcp に、Controller から Agent（既定 9443/tcp）に届くこと。iSCSI の通信は暗号化されず、v1 には CHAP もないので、ストレージ用に分離したネットワークで使う。
+- **ネットワーク**: ノードから Windows Server の 3260/tcp に、Controller から Agent（既定 9443/tcp）に届くこと。iSCSI の通信は CHAP を使っても暗号化されないので、ストレージ用に分離したネットワークで使う。
 
 ## 導入
 

@@ -12,6 +12,11 @@ parameters:
   vhdType: dynamic
   # Optional: ext4 (default) or xfs.
   csi.storage.k8s.io/fstype: ext4
+  # Optional: CHAP. Name the same Secret for both; see docs/setup-kubernetes.md.
+  # csi.storage.k8s.io/controller-publish-secret-name: winsrv-iscsi-chap
+  # csi.storage.k8s.io/controller-publish-secret-namespace: csi-winsrv-iscsi
+  # csi.storage.k8s.io/node-stage-secret-name: winsrv-iscsi-chap
+  # csi.storage.k8s.io/node-stage-secret-namespace: csi-winsrv-iscsi
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
 allowVolumeExpansion: true

@@ -45,14 +45,15 @@ flowchart LR
 - Multiple Windows Servers (backends) and multiple VHDX directories (pools) per server
 - Idempotent operations that converge on retry after a partial failure
 - Mutual TLS between the controller and the agent, with certificate rotation without restarts
+- Optional CHAP and mutual CHAP for iSCSI logins, configured per StorageClass
 
-Planned (see the [milestones](docs/design.md#14-マイルストーン)): CHAP, snapshots and clones, multipath (M4).
+Planned (see the [milestones](docs/design.md#14-マイルストーン)): snapshots and clones, multipath (M4).
 
 ## Requirements
 
 - **Windows Server** with the iSCSI Target Server role (2019, 2022, or 2025 are targeted).
 - **Kubernetes** Linux nodes with open-iscsi installed, `iscsid` running, and a unique initiator name on every node.
-- **Network**: the nodes reach the Windows Server on 3260/tcp, and the controller reaches the agent (9443/tcp by default). iSCSI traffic is not encrypted and v1 has no CHAP, so keep it on a dedicated storage network.
+- **Network**: the nodes reach the Windows Server on 3260/tcp, and the controller reaches the agent (9443/tcp by default). iSCSI traffic is not encrypted, even with CHAP, so keep it on a dedicated storage network.
 
 ## Getting started
 

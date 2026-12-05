@@ -12,6 +12,7 @@ import (
 	agentv1 "github.com/bear-san/csi-winsrv-iscsi/api/agent/v1"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/agentclient"
 	agentfake "github.com/bear-san/csi-winsrv-iscsi/internal/agentclient/fake"
+	"github.com/bear-san/csi-winsrv-iscsi/internal/chap"
 	"github.com/bear-san/csi-winsrv-iscsi/internal/driver"
 )
 
@@ -335,6 +336,87 @@ func TestController_ControllerPublishVolume_PortalOverride(t *testing.T) {
 	if got := resp.GetPublishContext()[driver.PublishPortals]; got != "198.51.100.1:3260,198.51.100.2:3260" {
 		t.Errorf("portals = %q, want the configured override", got)
 	}
+}
+
+func chapSecrets(mutual bool) map[string]string {
+	s := map[string]string{chap.KeyUsername: "node", chap.KeyPassword: "secret-aaaaaa", "unrelated": "x"}
+	if mutual {
+		s[chap.KeyUsernameIn] = "target"
+		s[chap.KeyPasswordIn] = "secret-bbbbbb"
+	}
+
+	return s
+}
+
+func TestController_ControllerPublishVolume_Chap(t *testing.T) {
+	t.Parallel()
+
+	c, agent := newController(t)
+	createVolume(t, c)
+
+	steps := []struct {
+		name              string
+		secrets           map[string]string
+		wantChap, wantRev bool
+	}{
+		{name: "one-way", secrets: chapSecrets(false), wantChap: true},
+		{name: "mutual", secrets: chapSecrets(true), wantChap: true, wantRev: true},
+		{name: "none", secrets: nil},
+	}
+
+	for _, step := range steps {
+		req := publishRequest(nodeA)
+		req.Secrets = step.secrets
+
+		if _, err := c.ControllerPublishVolume(t.Context(), req); err != nil {
+			t.Fatalf("%s: ControllerPublishVolume() error = %v", step.name, err)
+		}
+
+		v := agent.Volume("default", volName)
+		if v.GetChapEnabled() != step.wantChap || v.GetReverseChapEnabled() != step.wantRev {
+			t.Errorf("%s: target CHAP = %v/%v, want %v/%v",
+				step.name, v.GetChapEnabled(), v.GetReverseChapEnabled(), step.wantChap, step.wantRev)
+		}
+	}
+}
+
+func TestController_ControllerPublishVolume_ChapErrors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("invalid secrets", func(t *testing.T) {
+		t.Parallel()
+
+		c, agent := newController(t)
+		createVolume(t, c)
+
+		req := publishRequest(nodeA)
+		req.Secrets = map[string]string{chap.KeyUsername: "node", chap.KeyPassword: "short"}
+
+		_, err := c.ControllerPublishVolume(t.Context(), req)
+		wantCode(t, err, codes.InvalidArgument)
+
+		if got := agent.Volume("default", volName).GetInitiatorIqns(); len(got) != 0 {
+			t.Errorf("allowed initiators = %v, want none after a rejected request", got)
+		}
+	})
+
+	t.Run("agent without CHAP", func(t *testing.T) {
+		t.Parallel()
+
+		c, agent := newController(t)
+		agent.IgnoreChap()
+		createVolume(t, c)
+
+		req := publishRequest(nodeA)
+		req.Secrets = chapSecrets(false)
+
+		_, err := c.ControllerPublishVolume(t.Context(), req)
+		wantCode(t, err, codes.FailedPrecondition)
+
+		if _, err = c.ControllerPublishVolume(t.Context(), publishRequest(nodeA)); err != nil {
+			t.Errorf("ControllerPublishVolume() without CHAP error = %v", err)
+		}
+	})
 }
 
 func TestController_ControllerPublishVolume_Invalid(t *testing.T) {

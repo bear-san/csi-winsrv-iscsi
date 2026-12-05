@@ -86,8 +86,8 @@ func TestNew_AllScriptsFitOnCommandLine(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	if len(c.scripts) != 16 {
-		t.Errorf("built %d scripts, want 16", len(c.scripts))
+	if len(c.scripts) != 17 {
+		t.Errorf("built %d scripts, want 17", len(c.scripts))
 	}
 }
 
